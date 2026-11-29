@@ -1,0 +1,75 @@
+# Test fixture in the shape of releases/<version>.yaml (format onprem-release/1).
+# Digests are placeholders; manifest and key hashes match the kind test data.
+format: onprem-release/1
+product: cheese
+version: 2026.12.0
+channel: stable
+created_utc: '2026-12-01T10:00:00Z'
+base: null
+compatibility:
+  upgrade_from: []
+  min_cli: 2026.12.0
+components:
+  dmc-platform-backend:
+    commit: c648c280586c51747d46e44def53db12b48acff5
+    build_key: c648c280586c51747d46e44def53db12b48acff5
+    image:
+      repository: on-prem/cheese/dmc-platform-backend
+      tag: sha-c648c280586c
+      digest: sha256:7f1949681329588f3e2faf54ceed4939d121444b2b841cf22984b8cf167fe0ad
+      image_id: sha256:51a3cc13d00993a96586a41cf1304808577c4bdea9d07b7e6b3cd6419e48b01a
+    reused_from: null
+  cheese-search-ui:
+    commit: c07589621d8f819327e82c855a73c5f53f6d3b0e
+    build_key: c07589621d8f819327e82c855a73c5f53f6d3b0e
+    image:
+      repository: on-prem/cheese/cheese-search-ui
+      tag: v2-prod-c07589621d8f819327e82c855a73c5f53f6d3b0e
+      digest: sha256:986c7b168027ec4947e59cd84da1b3e367654d9adcd1d9bff3f5508f4b618f89
+      image_id: sha256:dd00cabfaeee14b6e1336a6c54df5778ed494d6b9c2dfd9c56be8a9e09c7286e
+    reused_from: null
+  dmc-synthon-core:
+    commit: 3c68e6819d8a8f0623727baa8466d79a12c7d380
+  cheese-on-prem:
+    commit: 9c60777043256cd1ef25c0e7e79676f680262c0e
+models:
+- id: cheese
+  release_id: 2026-08-25.1
+  manifest_sha256: 15f964f42905e85f4c4fd2b39bf75ac0380ce56ea07bfcb6a80eb4f34a303085
+  key_id: data-2026a
+data:
+- database_id: vast-2026-h2
+  release_id: 2026-h2.3
+  display_name: VAST 2026 H2
+  schema: catalogue/1
+  cheese_model_version: 2026-08-25.1
+  manifest_sha256: e3deaafaafff91ccfb7a71a54d4c9375d4a402bf670aaff033db4aa70414c102
+  key_id: data-2026a
+  encryption: null
+- database_id: mcule-aa-in-stock
+  release_id: 2026-08-01.2
+  display_name: Mcule Amino Acids In Stock
+  schema: catalogue/1
+  cheese_model_version: 2026-08-25.1
+  manifest_sha256: 13d0a6c4991db9d9900ff4322f7019a9700df6db8a5059305a168b674938ef76
+  key_id: data-2026a
+  encryption: null
+- database_id: d2b-spacem1
+  release_id: 2026-10-21.1
+  display_name: D2B SpaceM1
+  schema: catalogue/1
+  cheese_model_version: 2026-08-25.1
+  manifest_sha256: 7078d95fa963a6c2ccd36d3bf4366593ea3e6318eeb1158841e7a29ea467aff1
+  key_id: data-2026a
+  encryption: null
+keys:
+- key_id: data-2026a
+  purpose: data-signing
+  sha256: 502182b60bda2d22f6cf5ec4b75697aed2c1f03387ccc18e1ce60e22b53b81d5
+- key_id: lic-v1
+  purpose: licence
+  sha256: 49cb34e27fc75301ab83ddc594153cbc93ba4f3efdbd8fb09545b725cf742301
+changes:
+  databases: { added: [vast-2026-h2, mcule-aa-in-stock, d2b-spacem1], removed: [], updated: [] }
+  models: { updated: [cheese] }
+  components: { rebuilt: [dmc-platform-backend, cheese-search-ui], reused: [] }

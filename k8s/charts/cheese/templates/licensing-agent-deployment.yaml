@@ -1,25 +1,16 @@
 {{- if .Values.licensingAgent.enabled -}}
 {{- /*
-Licence agent (v1 "call home" licensing).
-
-Exchanges the customer's DMCH-… licence key for a signed 30-day licence file and
-rewrites it daily onto the shared /data PVC, at exactly the path the product
-containers read (CHEESE_LICENSE_FILE). One replica, Recreate: it is the single
-writer of that file.
-
-The installation fingerprint is the kube-system Namespace UID, so ONE licence
-covers the whole cluster and nodes may come and go — see licensing-agent-rbac.yaml
-for the permission that makes that read possible, and k8s/docs/licensing-agent.md
-for the licensing model and its current (pre-enforcement) status.
-
-The CHEESE_* variable names are the product's client-side contract and are
-deliberately NOT renamed to DMCH_LICENSING_* (that rename applies to the server).
+Licence agent (v1): exchanges the DMCH-… key for a signed 30-day licence file
+and rewrites it daily on the state claim. Single writer: one replica, Recreate.
+Fingerprint: the kube-system Namespace UID (see licensing-agent-rbac.yaml).
 */ -}}
 {{- $root := . -}}
 {{- $la := .Values.licensingAgent -}}
 {{- $laSecret := include "cheese.licensingAgentSecretName" . -}}
-{{- $licPath := include "cheese.licenseFileAbsPath" . -}}
-{{- $statePath := printf "%s/%s" (trimSuffix "/" .Values.data.mountPath) (trimPrefix "/" $la.statePath) -}}
+{{- $mount := trimSuffix "/" .Values.data.mountPath -}}
+{{- $licPath := printf "%s/%s" $mount (include "cheese.licenseFileRelPath" .) -}}
+{{- $_ := include "cheese.licenseDir" . -}}
+{{- $statePath := printf "%s/%s" $mount (trimPrefix "/" $la.statePath) -}}
 {{- $dirs := list (dir $licPath) (dir $statePath) | uniq -}}
 {{- /* Guards: each of these otherwise surfaces as an opaque crash-loop or a 401. */ -}}
 {{- if not $la.serverUrl -}}
@@ -40,7 +31,6 @@ metadata:
   labels:
     {{- include "cheese.componentLabels" (list $root "licensing-agent") | nindent 4 }}
 spec:
-  {{- /* Single writer of the licence file: never scale, never roll two at once. */}}
   replicas: 1
   strategy:
     type: Recreate
@@ -57,33 +47,29 @@ spec:
       labels:
         {{- include "cheese.componentSelectorLabels" (list $root "licensing-agent") | nindent 8 }}
     spec:
-      {{- include "cheese.imagePullSecrets" (list $ $la.image) | nindent 6 }}
+      {{- with (include "cheese.imagePullSecrets" $root) }}
+      {{- . | nindent 6 }}
+      {{- end }}
       serviceAccountName: {{ include "cheese.licensingAgentServiceAccountName" $root }}
-      {{- /* The projected SA token IS the fingerprint source — must stay mounted. */}}
+      {{- /* The SA token reads the fingerprint. */}}
       automountServiceAccountToken: true
       securityContext:
         {{- toYaml $la.podSecurityContext | nindent 8 }}
       volumes:
         - name: data
           persistentVolumeClaim:
-            claimName: {{ include "cheese.dataClaimName" $root }}
+            claimName: {{ include "cheese.stateClaimName" $root }}
       {{- if $la.prepareDataDir.enabled }}
-      {{- /* The PVC root is root-owned (see docs/pvc-data-runbook.md), so the agent
-             could not create/replace a file there as 2112. This runs as root ONCE
-             per pod start, non-recursively, on the licence file's directory only:
-             group 0 + group-write + setgid, matching the chart's 2112:0 convention.
-             Never a recursive chown of /data — that would be a multi-TB no-go. */}}
+      {{- /* Root, once per start, non-recursive, on the licence and state folders only. */}}
       initContainers:
         - name: prepare-license-dir
-          image: {{ include "cheese.image" (list $ $la.image) | quote }}
-          imagePullPolicy: {{ include "cheese.imagePullPolicy" (list $ $la.image) }}
+          image: {{ include "cheese.image" (list $root $la.image "dmch-licensing-agent") | quote }}
+          imagePullPolicy: {{ $la.image.pullPolicy }}
           securityContext:
             runAsUser: 0
             runAsNonRoot: false
             capabilities:
               drop: [ALL]
-              {{- /* chgrp needs CHOWN, chmod needs FOWNER, and mkdir inside a
-                     directory root does not own needs DAC_OVERRIDE. Nothing else. */}}
               add: [CHOWN, FOWNER, DAC_OVERRIDE]
             allowPrivilegeEscalation: false
           command: ["sh", "-c"]
@@ -92,8 +78,7 @@ spec:
               set -eu
               for d in {{ range $dirs }}{{ . | quote }} {{ end }}; do
                 mkdir -p "$d"
-                chgrp 0 "$d"
-                chmod g+rwxs "$d"
+                chgrp 0 "$d" && chmod g+rwxs "$d" || echo "warn: cannot change ownership of $d (identity-enforcing volume?); continuing" >&2
                 ls -ld "$d"
               done
           resources:
@@ -106,8 +91,8 @@ spec:
         - name: agent
           securityContext:
             {{- toYaml $la.securityContext | nindent 12 }}
-          image: {{ include "cheese.image" (list $ $la.image) | quote }}
-          imagePullPolicy: {{ include "cheese.imagePullPolicy" (list $ $la.image) }}
+          image: {{ include "cheese.image" (list $root $la.image "dmch-licensing-agent") | quote }}
+          imagePullPolicy: {{ $la.image.pullPolicy }}
           env:
             - name: CHEESE_LICENSING_URL
               value: {{ $la.serverUrl | quote }}
@@ -139,10 +124,7 @@ spec:
             - name: health
               containerPort: {{ $la.healthPort }}
               protocol: TCP
-          {{- /* Readiness only. A livenessProbe here would be actively harmful: the
-                 endpoint reports 503 while the licensing server is unreachable, and
-                 restarting the agent during an outage throws away the in-memory
-                 backoff instead of riding out the ~29 days of grace. */}}
+          {{- /* Readiness only: a liveness restart during an outage drops the agent's backoff. */}}
           readinessProbe:
             httpGet:
               path: /

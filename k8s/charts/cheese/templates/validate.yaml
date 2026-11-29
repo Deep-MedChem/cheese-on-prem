@@ -1,0 +1,14 @@
+{{- /* Render-time checks with no output. */ -}}
+{{- $removed := list "database" "orchestrator" "searchUi" "synthongpt" "ketcher" "electrostatics" "alignment" "supabase" "oauth2Proxy" "dataSync" -}}
+{{- range $removed -}}
+{{- if hasKey $.Values . -}}
+{{- fail (printf "`%s` is a CHEESE Classic setting; chart 1.x runs the v2 platform only. Remove it from your values (k8s/README.md, \"Upgrading from 0.x\")." .) -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey .Values.onprem "imageTag" -}}
+{{- fail "onprem.imageTag is gone: images come from release.yaml by digest (platform.image.tag only for unreleased checkouts)" -}}
+{{- end -}}
+{{- if hasKey .Values.licensingAgent.image "source" -}}
+{{- fail "licensingAgent.image.source is gone: set licensingAgent.image.{registry,repository,tag} instead" -}}
+{{- end -}}
+{{- $_ := include "cheese.release" . -}}
