@@ -1,0 +1,33 @@
+# Helm chart checks: lint, profile renders, kubeconform, one expected failure
+# per render guard (k8s/tests/render.sh). No cluster, no secrets.
+name: k8s-chart
+
+on:
+  push:
+    paths:
+      - "k8s/charts/**"
+      - "k8s/tests/**"
+      - ".github/workflows/k8s-chart.yml"
+  pull_request:
+    paths:
+      - "k8s/charts/**"
+      - "k8s/tests/**"
+      - ".github/workflows/k8s-chart.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        helm: ["v3.19.0", "v4.0.0"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ matrix.helm }}
+      - name: render tests
+        run: k8s/tests/render.sh

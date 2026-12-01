@@ -1,12 +1,4 @@
-{{- /*
-Shared data-plane PVC (mounted at /data by database, orchestrator, synthongpt,
-alignment). storageClassName is resolved from deployment.target via the
-cheese.storageClass helper. Replaces the hand-applied manifests/base PVC so the
-whole stack comes up from one `helm install`.
-
-Skipped entirely when data.existingClaim is set: the site brought its own
-volume, so the chart mounts that claim and provisions nothing.
-*/ -}}
+{{- /* Data claim (releases/, models/); skipped when data.existingClaim is set. Kept on uninstall. */ -}}
 {{- if not .Values.data.existingClaim -}}
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -14,6 +6,8 @@ metadata:
   name: {{ .Values.data.pvcName }}
   labels:
     {{- include "cheese.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
 spec:
   accessModes:
     - {{ .Values.deployment.storage.accessMode }}

@@ -1,136 +1,91 @@
-# local-dev — kind test harness
+# local-dev: the chart on kind
 
-Everything in this directory exists to run the `../charts/cheese` chart on a
-**throwaway local [kind](https://kind.sigs.k8s.io/) cluster** — for chart
-development, source-image iteration, and pre-release smoke tests.
+A throwaway single-node cluster for trying and changing the chart. Not an
+install profile; for a real cluster see [../README.md](../README.md).
 
-> **Deploying CHEESE to a real cluster?** You do not need anything in here.
-> Start at [../README.md](../README.md) — the chart itself has no dependency
-> on these files.
-
-## Contents
-
-| Path | What it is |
+| File | Purpose |
 |---|---|
-| `scripts/install-ingress-controller.sh` | label the kind node + install ingress-nginx + wait for rollout |
-| `scripts/build-source-images.sh` | rebuild `<svc>-local:dev` images from the upstream source repos |
-| `scripts/load-kind-images.sh` | sideload those images into the kind node (`kind load docker-image`) |
-| `kind/cluster.yaml` | single-node kind cluster, host ports 80/443 mapped to the ingress |
-| `values-kind-smoke.yaml.example` | ready-made smoke profile: database + orchestrator + one 655 MB database + the v1 licence agent |
-| `env/cheese-search-ui.build.env.example` | Vite build args baked into a source-built UI bundle |
-| `docs/install-order.md` | step-by-step kind install playbook |
-| `docs/kind-bringup-log.md` | annotated log of a real first bring-up (gotchas included) |
-| `cheese-api-demo.ipynb` | notebook driving the search API for smoke tests |
-| `*.local.sh`, `kind/cluster.local.yaml` | machine-specific bring-up scripts — gitignored, never committed |
+| `kind/cluster.yaml` | one node, ingress on host ports 80/443 |
+| `scripts/install-ingress-controller.sh` | ingress-nginx for kind |
+| `scripts/load-kind-images.sh` | side-load the backend and UI images as `cheese-backend:dev`, `cheese-search-ui:dev` |
+| `../charts/cheese/values-quickstart.yaml` | the profile: node-local images, hostPath volume, `cheese.localtest.me`, one small library |
 
-All script invocations below run from **this directory** (the scripts
-themselves are cwd-independent).
+kind ≥ 0.24 enforces NetworkPolicy (kindnet), so the egress rules can be tested here.
 
-## Quick start
+## 1. Cluster
 
 ```bash
-# 1. Cluster + ingress controller
-kind create cluster --config kind/cluster.yaml
-./scripts/install-ingress-controller.sh
-
-# 2–4. Data staging, images, secrets, helm install — follow the main
-#      quick start in ../README.md (run its commands from k8s/).
+cd k8s/local-dev
+kind create cluster --name cheese --config kind/cluster.yaml
+KIND_CLUSTER=cheese ./scripts/install-ingress-controller.sh
 ```
 
-On kind the PV's `hostPath: /data` resolves *inside* the `kind-control-plane`
-Docker container, so data is staged with `docker cp … kind-control-plane:/data/…`
-— see [../docs/pvc-data-runbook.md](../docs/pvc-data-runbook.md).
+## 2. Images
 
-## Building images from source
-
-Only needed when iterating on a component. For plain installs leave the chart
-default `image.source: ecr` and skip this — kubelet pulls the released images
-directly.
+Build them (no registry access needed beyond public base images), or pull a
+published build from ECR:
 
 ```bash
-cp env/cheese-search-ui.build.env.example env/cheese-search-ui.build.env
-$EDITOR env/cheese-search-ui.build.env    # SUPABASE_URL / SUPABASE_ANON_KEY etc.
+# backend, in dmc-platform-backend (needs the private wheels in wheelhouse/)
+docker buildx build -f onprem/Dockerfile-on-prem --load \
+  --build-arg DMC_REVISION="$(git rev-parse HEAD)" -t cheese-backend-onprem:dev .
+# UI, in cheese-search-ui
+docker build -f Dockerfile.cheese-classic-onprem \
+  --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" -t cheese-search-ui-onprem:dev .
 
-./scripts/build-source-images.sh          # docker build from ../../../<repo>
-./scripts/load-kind-images.sh             # kind cannot see your docker daemon — sideload
-
-# Iterate on a single component:
-BUILD="cheese-orchestrator" ./scripts/build-source-images.sh
-LOAD="cheese-orchestrator-local" ./scripts/load-kind-images.sh
-kubectl -n cheese rollout restart deploy/cheese-orchestrator
+BACKEND=cheese-backend-onprem:dev UI=cheese-search-ui-onprem:dev KIND_CLUSTER=cheese ./scripts/load-kind-images.sh
 ```
 
-> `cheese-orchestrator` and `cheese-database` are **mandatory** — the chart
-> enables both by default and nothing works without them, so both scripts add
-> them back if a `BUILD`/`LOAD` override leaves one out, and say so on stderr.
-> The two commands above therefore also build/load `cheese-database`. Pass the
-> pair explicitly when you mean only the core stack.
+## 3. Data
 
-The upstream repos (`cheese-orchestrator`, `cheese-database`, `cheese-search-ui`,
-`synthongpt-prod`) are expected as **siblings of the `cheese-on-prem` checkout**;
-override with `SOURCES_ROOT=/path/to/repos` if they live elsewhere. Then flip
-`image.source: local` in your values for the components you rebuilt.
-
-## Licence on kind
-
-Use **v1** — the licence agent. On kind it is not merely supported, it is
-*simpler* than the alternative: the fingerprint is the cluster's own `kube-system`
-namespace UID, which is a perfectly valid fingerprint, so there is nothing
-machine-specific to work around.
+The quickstart's `release:` block names one library and the model. Make it match
+what you stage. Either copy them into the node from an offline bundle's payload:
 
 ```bash
-kubectl -n cheese create secret generic dmch-license-key \
-  --from-literal=licenseKey='DMCH-…'
+node=cheese-control-plane
+sha="$(sha256sum payload/models/manifest.json | cut -d' ' -f1)"
+docker exec "$node" mkdir -p /cheese-data/releases/mcule-aa-in-stock /cheese-data/models
+docker cp payload/releases/mcule-aa-in-stock/2026-08-01.2 "$node":/cheese-data/releases/mcule-aa-in-stock/
+docker cp payload/models "$node":/cheese-data/models/"$sha"
 ```
 
-```yaml
-licensingAgent:
-  enabled: true
-  image:
-    source: ecr                 # tag is pinned by the chart, not onprem.imageTag
-  secret:
-    existingSecret: dmch-license-key
+or let the chart fetch them: `releaseSync.enabled: true` plus the
+`cheese-aws-credentials` Secret ([../README.md](../README.md#1-credentials)).
+
+## 4. Licence
+
+The platform refuses to serve without one. kind reports its own hardware identity
+(DMI `product_name` is `kind`), so a licence for your workstation does not
+validate. Get the kind node's machine id and ask DeepMedChem for a v0 file for it:
+
+```bash
+kubectl create namespace cheese
+kubectl -n cheese run machine-id --image=cheese-backend:dev --image-pull-policy=Never --restart=Never -- machine-id
+kubectl -n cheese logs machine-id && kubectl -n cheese delete pod machine-id
+kubectl -n cheese create secret generic cheese-licence-v0 --from-file=license.json=<file>
 ```
 
-The agent writes the licence file onto the PVC at exactly the path
-`database.secret.cheeseLicenseFile` names, and renews it daily. Watch it with
-`kubectl -n cheese logs -f deploy/dmch-licensing-agent`.
+The id changes when you recreate the cluster.
 
-`values-kind-smoke.yaml.example` in this directory is a ready-made profile that
-does this — database + orchestrator + one small database + the agent.
+## 5. Install and check
 
-> ### ⚠️ Recreating the cluster costs an activation slot
->
-> `kind delete cluster` + `kind create` mints a **new** `kube-system` UID, so a
-> new fingerprint, so another activation. `max_activations` defaults to 1 and the
-> next one is refused with `409 max_activations_reached` — and a dead activation
-> only ages out after 45 days.
->
-> For a loop where you recreate the cluster, pin a fixed fingerprint so every
-> cluster reuses one activation:
->
-> ```yaml
-> licensingAgent:
->   fingerprintOverride: "kind:<your-name>"
-> ```
->
-> Note kind's hostPath PV lives *inside* the node container, so deleting the
-> cluster also destroys the licence file and the agent's state. The agent simply
-> re-activates — with the override set, into the same slot.
+```bash
+cd k8s
+helm install cheese charts/cheese -n cheese -f charts/cheese/values-quickstart.yaml
+kubectl -n cheese get pods -w
+curl -s http://cheese.localtest.me/health
+curl -s http://cheese.localtest.me/api/v2/catalog | head -c 300
+curl -s -H 'content-type: application/json' http://cheese.localtest.me/api/v2/search \
+  -d '{"database_id":"mcule-aa-in-stock","query_smiles":"NC(Cc1ccccc1)C(=O)O","limit":3}' | head -c 300
+# the API must have no egress
+kubectl -n cheese exec deploy/cheese-platform -c platform -- python -c \
+  "import socket; socket.create_connection(('1.1.1.1', 443), 4)"   # TimeoutError
+```
 
-### Why not the v0 file here
-
-v0 is a long-lived file bound to one machine's DMI hardware id. On kind that id
-belongs to the `kind-control-plane` container, which reports `product_name` as
-`kind`, so a licence cut for the real host is rejected and restoring the host
-value needs an ephemeral `mount --bind` inside the node after **every** cluster
-re-create. v1 removes all of that. v0 remains the Docker Compose / single-host
-path only.
+Open http://cheese.localtest.me/ in a browser.
 
 ## Teardown
 
 ```bash
-helm uninstall cheese -n cheese
-docker exec kind-control-plane rm -rf /data   # destroys the node-local data
-kind delete cluster
+kind delete cluster --name cheese     # the data volume lives inside the node and goes with it
 ```

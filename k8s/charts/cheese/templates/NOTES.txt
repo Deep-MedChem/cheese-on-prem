@@ -1,0 +1,25 @@
+CHEESE {{ .Chart.AppVersion }}{{ if not (include "cheese.isRelease" .) }} (unreleased checkout: no release.yaml){{ end }} in namespace {{ .Release.Namespace }}.
+
+Libraries: {{ range $i, $l := (include "cheese.libraries" . | fromJsonArray) }}{{ if $i }}, {{ end }}{{ $l.database_id }}/{{ $l.release_id }}{{ end }}
+
+The API loads every library before it answers; warm-up takes minutes to over an hour.
+  kubectl -n {{ .Release.Namespace }} get pods -w
+  kubectl -n {{ .Release.Namespace }} logs deploy/cheese-platform -f
+{{- if .Values.releaseSync.enabled }}
+  kubectl -n {{ .Release.Namespace }} logs job/{{ .Release.Name }}-release-sync{{ if .Release.IsInstall }}-install{{ end }} -f
+{{- end }}
+
+Ready when:
+  kubectl -n {{ .Release.Namespace }} exec deploy/cheese-platform -- python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health/ready').read().decode())"
+{{- if and .Values.platformUi.enabled .Values.platformUi.ingress.enabled }}
+
+UI: {{ range .Values.platformUi.ingress.hosts }}http{{ if $.Values.platformUi.ingress.tls }}s{{ end }}://{{ . }}/ {{ end }}
+{{- end }}
+{{- if .Values.platform.ingress.enabled }}
+API: {{ range .Values.platform.ingress.hosts }}http{{ if $.Values.platform.ingress.tls }}s{{ end }}://{{ . }}/ {{ end }}(keyless: keep it behind your own authentication)
+{{- end }}
+{{- if .Values.licensingAgent.enabled }}
+
+Licence: the agent is ready once a licence file is on disk:
+  kubectl -n {{ .Release.Namespace }} get deploy dmch-licensing-agent
+{{- end }}

@@ -5,6 +5,8 @@ local-dev/env/*.build.env
 *.local.sh
 charts/*/values-secrets.yaml
 charts/*/values-onprem.yaml
+# Injected by the release cut before `helm package`; never committed.
+charts/cheese/release.yaml
 local-dev/kind/cluster.local.yaml
 !*.example
 

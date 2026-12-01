@@ -1,6 +1,4 @@
-{{/*
-Chart-wide labels (shared across all components).
-*/}}
+{{/* Chart-wide labels. */}}
 {{- define "cheese.chart" -}}
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{- end }}
@@ -16,11 +14,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 app.kubernetes.io/part-of: cheese
 {{- end }}
 
-{{/*
-Per-component labels and selectors. Pass (list $ "<component>").
-Component name disambiguates pods/services across the chart and is the only
-distinguishing selector label between components (`name=cheese` is shared).
-*/}}
+{{/* Per-component labels. Pass (list $ "<component>"). */}}
 {{- define "cheese.componentLabels" -}}
 {{- $root := index . 0 -}}
 {{- $component := index . 1 -}}
@@ -36,159 +30,59 @@ app.kubernetes.io/instance: {{ $root.Release.Name }}
 app.kubernetes.io/component: {{ $component }}
 {{- end -}}
 
+{{/* Release-prefixed name for per-release objects (Jobs, cluster RBAC). */}}
+{{- define "cheese.fullname" -}}
+{{- printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
 {{/*
-Image reference. Returns "<repository>:<tag>" for the selected source.
-
-Call it with the root context so `source: ecr` can compose paths from the shared
-`onprem` settings:
-
-    {{ include "cheese.image" (list $ .Values.database.image) }}
-
-A bare image block still works (`include "cheese.image" $db.image`) for callers
-that predate this, but then `source: ecr` cannot read onprem.imageTag and fails
-with an explicit message rather than rendering a half-built reference.
-
-Sources:
-  local — an image already on the node (kind dev). Used verbatim.
-  ecr   — DeepMedChem's registry. ecr.repository is the full path; the tag
-          comes from onprem.imageTag unless the component sets its own ecr.tag.
-  acr   — GONE. The Azure registry was retired and its values blocks are
-          deleted. Setting it fails at render, naming the replacement, so an
-          un-migrated values.yaml can't quietly render an unpullable path.
+Image reference. Pass (list $ <image values> "<release component>").
+Precedence: image.digest > release.yaml digest > image.tag; none → render fails.
+Registry: image.registry if the key is set (may be ""), else onprem.registry.
 */}}
-{{- define "cheese._imageCtx" -}}
-{{- /* Normalise both call styles into a dict of root + image block. */ -}}
-{{- if kindIs "slice" . -}}
-{{- dict "root" (index . 0) "img" (index . 1) | toYaml -}}
-{{- else -}}
-{{- dict "root" nil "img" . | toYaml -}}
-{{- end -}}
-{{- end -}}
-
 {{- define "cheese.image" -}}
-{{- $ctx := fromYaml (include "cheese._imageCtx" .) -}}
-{{- $image := $ctx.img -}}
-{{- $src := $image.source -}}
-{{- if eq $src "acr" -}}
-{{- fail "image.source: acr is gone — the Azure registry was retired and the acr block has been removed from values.yaml. Use source: ecr (see k8s/README.md, \"Images\")." -}}
-{{- end -}}
-{{- $sel := index $image $src -}}
-{{- if eq $src "ecr" -}}
-{{- $root := $ctx.root -}}
-{{- if not $root -}}
-{{- fail "source: ecr needs the root context for onprem.imageTag — call this helper as (list $ <image block>), not with the image block alone." -}}
-{{- end -}}
-{{- $op := $root.Values.onprem -}}
-{{- if not $sel.repository -}}
-{{- fail (printf "source: ecr requires ecr.repository (the full image path) on this component") -}}
-{{- end -}}
-{{- $tag := $sel.tag | default $op.imageTag | default "latest" -}}
-{{- printf "%s:%s" $sel.repository $tag -}}
+{{- $root := index . 0 -}}
+{{- $img := index . 1 -}}
+{{- $component := index . 2 -}}
+{{- $registry := $root.Values.onprem.registry | default "" -}}
+{{- if hasKey $img "registry" }}{{ $registry = $img.registry | default "" }}{{ end -}}
+{{- $rel := include "cheese.release" $root | fromYaml -}}
+{{- $relImage := dig "components" $component "image" (dict) $rel | default (dict) -}}
+{{- $repo := $img.repository -}}
+{{- $ref := "" -}}
+{{- if $img.digest -}}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $img.digest) }}{{ fail (printf "%s: image.digest %q is not sha256:<64 hex>" $component $img.digest) }}{{ end -}}
+{{- $ref = printf "%s@%s" $repo $img.digest -}}
+{{- else if $relImage.digest -}}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $relImage.digest) }}{{ fail (printf "release.yaml: components.%s.image.digest is not sha256:<64 hex>" $component) }}{{ end -}}
+{{- $ref = printf "%s@%s" ($relImage.repository | default $repo) $relImage.digest -}}
+{{- else if $img.tag -}}
+{{- $ref = printf "%s:%s" $repo (toString $img.tag) -}}
 {{- else -}}
-{{- printf "%s:%s" $sel.repository (default "latest" $sel.tag) -}}
+{{- fail (printf "%s: no image. A released chart takes the digest from release.yaml; this chart has none for it, so set image.tag (unreleased checkouts and kind only) or image.digest." $component) -}}
 {{- end -}}
-{{- end -}}
-
-{{- define "cheese.imagePullPolicy" -}}
-{{- $ctx := fromYaml (include "cheese._imageCtx" .) -}}
-{{- $image := $ctx.img -}}
-{{- $sel := index $image $image.source -}}
-{{- default "IfNotPresent" $sel.pullPolicy -}}
+{{- if $registry }}{{ printf "%s/%s" (trimSuffix "/" $registry) $ref }}{{ else }}{{ $ref }}{{ end -}}
 {{- end -}}
 
-{{/*
-Image pull secrets block: emits "imagePullSecrets:" only when source = ecr.
-Pass an image block (e.g. `.Values.orchestrator.image`).
-*/}}
+{{/* imagePullSecrets block from onprem.pullSecret. Pass root context. */}}
 {{- define "cheese.imagePullSecrets" -}}
-{{- $ctx := fromYaml (include "cheese._imageCtx" .) -}}
-{{- $image := $ctx.img -}}
-{{- if eq $image.source "ecr" }}
-{{- $root := $ctx.root }}
-{{- $name := $image.ecr.pullSecret | default (and $root $root.Values.onprem.pullSecret) | default "cheese-ecr-pull" }}
+{{- with .Values.onprem.pullSecret -}}
 imagePullSecrets:
-  - name: {{ $name }}
-{{- end }}
+  - name: {{ . }}
+{{- end -}}
 {{- end -}}
 
-{{/*
-Secret name resolver for the external-secret pattern. Pass (list <existingSecret> <chartDefaultName>).
-Returns the operator-provided existingSecret when set (client manages it externally —
-Vault / ESO / SealedSecrets / pre-created kubectl secret), else the chart's own
-rendered secret name (local self-contained path). The chart's Secret template is
-skipped whenever existingSecret is set, so keys must match the documented set.
-*/}}
+{{/* existingSecret if set, else the chart's name. Pass (list <existingSecret> <default>). */}}
 {{- define "cheese.secretName" -}}
 {{- $existing := index . 0 -}}
 {{- $default := index . 1 -}}
 {{- if $existing }}{{ $existing }}{{ else }}{{ $default }}{{ end -}}
 {{- end -}}
 
-{{/* Resolved name of the supabase secret (existingSecret-aware). Pass root context. */}}
-{{- define "cheese.supabaseSecretName" -}}
-{{- include "cheese.secretName" (list .Values.supabase.secret.existingSecret "cheese-supabase") -}}
-{{- end -}}
-
-{{/* Browser/external Supabase origin: supabase.publicUrl, else the in-cluster gateway. Pass root. */}}
-{{- define "cheese.supabasePublicUrl" -}}
-{{- $s := .Values.supabase -}}
-{{- if $s.publicUrl }}{{ $s.publicUrl }}{{ else }}{{ printf "http://supabase-gateway.cheese.svc.cluster.local:%v" $s.gateway.port }}{{ end -}}
-{{- end -}}
-
 {{/*
-Pod anti-affinity preset. Pass (list $ "<component>" <componentValues>). The
-<componentValues> arg supplies .podAntiAffinityPreset.
-*/}}
-{{- define "cheese.affinityPreset" -}}
-{{- $root := index . 0 -}}
-{{- $component := index . 1 -}}
-{{- $cfg := index . 2 -}}
-podAntiAffinity:
-  {{- if eq $cfg.podAntiAffinityPreset.type "soft" }}
-  preferredDuringSchedulingIgnoredDuringExecution:
-  - podAffinityTerm:
-      labelSelector:
-        matchLabels:
-          {{- include "cheese.componentSelectorLabels" (list $root $component) | nindent 10 }}
-      topologyKey: {{ $cfg.podAntiAffinityPreset.topologyKey }}
-    weight: 1
-  {{- else if eq $cfg.podAntiAffinityPreset.type "hard" }}
-  requiredDuringSchedulingIgnoredDuringExecution:
-  - labelSelector:
-      matchLabels:
-          {{- include "cheese.componentSelectorLabels" (list $root $component) | nindent 10 }}
-    topologyKey: {{ $cfg.podAntiAffinityPreset.topologyKey }}
-  {{- else }} {}
-  {{- end }}
-{{- end -}}
-{{/*
---- licence agent (v1 licensing) ------------------------------------------
-Resolved name of the licence-agent secret holding `licenseKey` (existingSecret-aware).
-Pass root context.
-*/}}
-{{- define "cheese.licensingAgentSecretName" -}}
-{{- include "cheese.secretName" (list .Values.licensingAgent.secret.existingSecret "dmch-license-key") -}}
-{{- end -}}
-
-{{/*
-Pod-template annotations for a component: its own podAnnotations, plus a
-checksum of the Secret it reads WHEN THE CHART RENDERS THAT SECRET.
-
-The checksum is what makes a rewritten secret actually reach the pods. Every
-secret here is consumed as a secretKeyRef env var, and env vars are resolved
-once at pod start and never update in place — so with nothing changing in the
-pod template, editing a Secret leaves the OLD value running until something
-unrelated happens to roll the Deployment. The failure is silent: the Deployment
-is Available, the Secret is correct, and the process is using neither.
-
-Deliberately NOT emitted when existingSecret is set. The chart cannot see a
-Secret it does not render — `lookup` returns nothing under `helm template`,
-which is how Argo CD, `helm diff` and CI evaluate this — so the checksum would
-be a constant: an annotation that looks like protection and is none. Bring your
-own trigger through podAnnotations, or run a controller that watches Secrets
-(stakater/reloader).
-
-Usage: include "cheese.podAnnotations" (list $root $podAnnotations $existingSecret "/licensing-agent-secret.yaml")
+Pod annotations plus a checksum of the Secret the chart renders for the pod, so
+a changed Secret rolls the pods. Skipped for existingSecret (not visible here).
+Pass (list $root $podAnnotations $existingSecret "/<secret template>.yaml").
 */}}
 {{- define "cheese.podAnnotations" -}}
 {{- $root := index . 0 -}}
@@ -199,11 +93,7 @@ Usage: include "cheese.podAnnotations" (list $root $podAnnotations $existingSecr
 {{- if not $existing }}checksum/secret: {{ include (print $root.Template.BasePath $secretTemplate) $root | sha256sum | quote }}{{ end }}
 {{- end -}}
 
-{{/*
-revisionHistoryLimit for a workload. Pass (list $root <component values>): the
-component's own key wins, else the chart-wide one, else 10. hasKey rather than
-`default` so a deliberate 0 (keep none, no rollback) survives.
-*/}}
+{{/* revisionHistoryLimit: component key, else chart-wide, else 10. Pass (list $root <component values>). */}}
 {{- define "cheese.revisionHistoryLimit" -}}
 {{- $root := index . 0 -}}
 {{- $cfg := index . 1 -}}
@@ -217,83 +107,47 @@ component's own key wins, else the chart-wide one, else 10. hasKey rather than
 {{- $v | int -}}
 {{- end -}}
 
-{{/* ServiceAccount the licence agent runs as. Pass root context. */}}
+{{/* --- volumes ------------------------------------------------------------ */}}
+
+{{/* Data claim: releases/ and models/. */}}
+{{- define "cheese.dataClaimName" -}}
+{{- .Values.data.existingClaim | default .Values.data.pvcName -}}
+{{- end -}}
+
+{{/* State claim: licence folder + agent state; data.stateClaim or the data claim. */}}
+{{- define "cheese.stateClaimName" -}}
+{{- .Values.data.stateClaim | default (include "cheese.dataClaimName" .) -}}
+{{- end -}}
+
+{{/* Pod volume name for the state claim: "state" if separate, else "data". */}}
+{{- define "cheese.stateVolumeName" -}}
+{{- if eq (include "cheese.stateClaimName" .) (include "cheese.dataClaimName" .) -}}data{{- else -}}state{{- end -}}
+{{- end -}}
+
+{{/* --- licence agent ------------------------------------------------------ */}}
+
+{{- define "cheese.licensingAgentSecretName" -}}
+{{- include "cheese.secretName" (list .Values.licensingAgent.secret.existingSecret "dmch-license-key") -}}
+{{- end -}}
+
 {{- define "cheese.licensingAgentServiceAccountName" -}}
 {{- $sa := .Values.licensingAgent.serviceAccount -}}
 {{- if $sa.name }}{{ $sa.name }}{{ else }}dmch-licensing-agent{{ end -}}
 {{- end -}}
 
-{{/*
-Licence-file location the agent WRITES, as a path relative to data.mountPath.
-licensingAgent.licenseFile wins; otherwise it is inherited from the readers
-(database, then orchestrator) so writer and readers cannot drift apart.
-Leading "/" is stripped: the product images resolve CHEESE_LICENSE_FILE as
-"<DATA_ROOT>/<value lstripped of '/'>", so an "absolute" value is in fact
-relative to the mount too. Pass root context.
-*/}}
+{{/* Licence file path relative to the state claim root. */}}
 {{- define "cheese.licenseFileRelPath" -}}
-{{- $v := .Values.licensingAgent.licenseFile -}}
-{{- if not $v }}{{- $v = .Values.database.secret.cheeseLicenseFile -}}{{- end -}}
-{{- if not $v }}{{- $v = .Values.orchestrator.secret.cheeseLicenseFile -}}{{- end -}}
-{{- if not $v }}{{- fail "licensingAgent.enabled=true but no licence filename is set: set licensingAgent.licenseFile (or database.secret.cheeseLicenseFile)" -}}{{- end -}}
-{{- trimPrefix "/" $v -}}
+{{- $v := .Values.licensingAgent.licenseFile | default "" | trimPrefix "/" -}}
+{{- if not $v }}{{ fail "licensingAgent.licenseFile is empty" }}{{ end -}}
+{{- $v -}}
 {{- end -}}
 
-{{/* Absolute in-container path of the licence file the agent writes. Pass root context. */}}
-{{- define "cheese.licenseFileAbsPath" -}}
-{{- printf "%s/%s" (trimSuffix "/" .Values.data.mountPath) (include "cheese.licenseFileRelPath" .) -}}
+{{/* Folder of the licence file; pods mount it, so it cannot be the claim root. */}}
+{{- define "cheese.licenseDir" -}}
+{{- $rel := include "cheese.licenseFileRelPath" . -}}
+{{- $d := dir $rel -}}
+{{- if or (eq $d ".") (eq $d "") -}}
+{{- fail (printf "licensingAgent.licenseFile %q is at the volume root; pods mount its folder, so use e.g. \"licensing/%s\"." $rel (base $rel)) -}}
 {{- end -}}
-
-{{/*
-Release-prefixed object name. The chart otherwise hardcodes resource names, but
-the data-sync Job is per-release (two releases in one namespace would collide on
-a bare name), so it gets a prefixed one.
-*/}}
-{{- define "cheese.fullname" -}}
-{{- printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" -}}
-{{- end -}}
-
-{{/*
-Name of the shared data-plane PVC every component mounts at data.mountPath.
-
-`data.existingClaim` is the bring-your-own-volume path: a site that has already
-provisioned its storage (an existing PVC bound to an NFS/CSI/pre-seeded volume,
-often one that ALREADY holds the databases) sets it, and the chart then neither
-creates a PVC nor renders the local hostPath PV — it only mounts what is there.
-Left empty, the chart provisions its own PVC from deployment.storage.
-
-This is the same idiom as `secret.existingSecret` elsewhere in the chart: the
-chart's own object is skipped whenever the site supplies one.
-*/}}
-{{- define "cheese.dataClaimName" -}}
-{{- .Values.data.existingClaim | default .Values.data.pvcName -}}
-{{- end -}}
-
-{{/*
-Absolute in-container directory the data-sync Job writes database folders into.
-
-It MUST land where the database expects them, or the sync silently populates a
-path nothing reads. The database resolves each entry as
-    OUTPUT_DIRECTORIES[name] = <database.databasesRoot>/<output_directory>
-and the products then resolve that against ${DATA_ROOT:-/data}, stripping any
-leading slash — which is why an absolute-looking databasesRoot such as
-`/mnt/DATA/cheese-databases` really becomes `/data/mnt/DATA/cheese-databases`
-inside the container. This helper reproduces that join exactly rather than
-guessing, so writer and readers cannot disagree.
-
-`dataSync.targetDir` overrides it outright for layouts this does not cover.
-*/}}
-{{- define "cheese.dataSyncRoot" -}}
-{{- $ds := .Values.dataSync -}}
-{{- if $ds.targetDir -}}
-{{- $ds.targetDir -}}
-{{- else -}}
-{{- $mount := .Values.data.mountPath | trimSuffix "/" -}}
-{{- $dbRoot := .Values.database.databasesRoot | default "" | trimPrefix "/" | trimSuffix "/" -}}
-{{- if $dbRoot -}}
-{{- printf "%s/%s" $mount $dbRoot -}}
-{{- else -}}
-{{- $mount -}}
-{{- end -}}
-{{- end -}}
+{{- $d -}}
 {{- end -}}
