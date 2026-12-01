@@ -103,6 +103,9 @@ db_require_creds() {
 # Note botocore deliberately skips the environment credential provider when a
 # profile is named explicitly, which is why the static key must be handed to the
 # profile via credential_source rather than being picked up as the identity.
+# "Explicitly" means --profile: with AWS_PROFILE in the environment the
+# environment provider still wins, and every call runs as the bare key, which
+# has no rights of its own. aws_db therefore passes --profile on each call.
 _db_cfg_dir=""
 db_aws_config_dir() {
   [ -n "$_db_cfg_dir" ] && { printf '%s' "$_db_cfg_dir"; return 0; }
@@ -170,22 +173,20 @@ aws_db() {
     AWS_ACCESS_KEY_ID="$CHEESE_AWS_ACCESS_KEY_ID" \
     AWS_SECRET_ACCESS_KEY="$CHEESE_AWS_SECRET_ACCESS_KEY" \
     AWS_CONFIG_FILE="$cfg/config" \
-    AWS_PROFILE=onprem \
     AWS_DEFAULT_REGION="$DB_REGION" \
     AWS_EC2_METADATA_DISABLED=true \
-      aws "$@"
+      aws --profile onprem "$@"
     return $?
   fi
   docker run --rm "${AWS_DOCKER_OPTS[@]}" \
     -e AWS_ACCESS_KEY_ID="$CHEESE_AWS_ACCESS_KEY_ID" \
     -e AWS_SECRET_ACCESS_KEY="$CHEESE_AWS_SECRET_ACCESS_KEY" \
     -e AWS_CONFIG_FILE=/aws-config/config \
-    -e AWS_PROFILE=onprem \
     -e AWS_DEFAULT_REGION="$DB_REGION" \
     -e AWS_EC2_METADATA_DISABLED=true \
     -e HOME=/tmp \
     -v "$cfg:/aws-config:ro" \
-    "$AWSCLI_IMAGE" "$@"
+    "$AWSCLI_IMAGE" --profile onprem "$@"
 }
 
 # Turn an AWS error into a message that names the thing to fix. The three

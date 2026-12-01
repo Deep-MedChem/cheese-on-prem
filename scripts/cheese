@@ -76,104 +76,104 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     update)
       shift 1
-      update $@
+      update "$@"
       exit 0
       ;;
     update-images)
       shift 1
-      update-images $@
+      update-images "$@"
       exit 0
       ;;
     update-scripts)
       shift 1
-      update-scripts $@
+      update-scripts "$@"
       exit 0
       ;;
     update-license)
       shift 1
-      update-license $@
+      update-license "$@"
       exit 0
       ;;
     check-license)
       shift 1
-      check-license $@
+      check-license "$@"
       ;;
     configure-engine)
       shift 1
-      configure-engine $@
+      configure-engine "$@"
       exit 0
       ;;
     configure-nginx)
       shift 1
-      configure-nginx $@
+      configure-nginx "$@"
       exit 0
       ;;
     configure-oauth2)
       shift 1
-      configure-oauth2 $@
+      configure-oauth2 "$@"
       exit 0
       ;;
     setup-supabase)
       shift 1
-      setup-supabase $@
+      setup-supabase "$@"
       exit 0
       ;;
     start-supabase)
       shift 1
-      start-supabase $@
+      start-supabase "$@"
       exit 0
       ;;
     stop-supabase)
       shift 1
-      stop-supabase $@
+      stop-supabase "$@"
       exit 0
       ;;
     update-env)
       shift 1
-      update-env $@
+      update-env "$@"
       exit 0
       ;;
     start-server)
       shift 1
       set -e
       check-license
-      start-server $@
+      start-server "$@"
       exit 0
       ;;
     start-inference)
       shift 1
       set -e
       check-license
-      start-inference $@
+      start-inference "$@"
       exit 0
       ;;
     start-alignment)
       shift 1
       set -e
       check-license
-      start-alignment $@
+      start-alignment "$@"
       exit 0
       ;;
     stop-servers)
       shift 1
-      stop-servers $@
+      stop-servers "$@"
       exit 0
       ;;
     stop-app)
       shift 1
-      stop-app $@
+      stop-app "$@"
       exit 0
       ;;
     stop)
       shift 1
-      stop-main-servers $@
+      stop-main-servers "$@"
       exit 0
       ;;
     start-app)
       shift 1
       set -e
       check-license
-      start-app $@
+      start-app "$@"
       exit 0
       ;;
     start)
@@ -243,22 +243,22 @@ while [[ $# -gt 0 ]]; do
       shift 1
       set -e
       check-license
-      run-inference $@
+      run-inference "$@"
       exit 0
       ;;
     generate-license-key)
       shift 1
-      generate-license-key $@
+      generate-license-key "$@"
       exit 0
       ;;
     aws-auth)
       shift 1
-      aws-auth $@
+      aws-auth "$@"
       exit 0
       ;;
     configure-dbs)
       shift 1
-      configure-dbs $@
+      configure-dbs "$@"
       exit 0
       ;;
     download-dbs)
@@ -273,17 +273,17 @@ while [[ $# -gt 0 ]]; do
       ;;
     preflight-config)
       shift 1
-      preflight-config $@
+      preflight-config "$@"
       exit 0
       ;;
     doctor)
       shift 1
-      doctor $@
+      doctor "$@"
       exit 0
       ;;
     uninstall)
       shift 1
-      uninstall-cheese $@
+      uninstall-cheese "$@"
       exit 0
       ;;
     -h|--help)
