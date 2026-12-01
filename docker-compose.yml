@@ -57,6 +57,11 @@ x-cheese-data-mounts: &cheese-data-mounts
     # models live). Read-only: the running stack only reads indices/models;
     # they are written offline by download-dbs / the indexing tools.
     - ${CHEESE_DATA_DIR:-${HOME}/.local/share/cheese-databases}:/data${CHEESE_DATA_DIR:-${HOME}/.local/share/cheese-databases}:ro
+    # The bundled TEST database. install-cheese.sh registers it at its path in
+    # this checkout, which is outside CHEESE_DATA_DIR; without this mount the
+    # engine exits with "Output directory .../tests/test_db does not exist" and
+    # a fresh install never starts.
+    - ${REPO_FOLDER}/tests/test_db:/data${REPO_FOLDER}/tests/test_db:ro
     # License file + generated config (nginx certs, supabase env, ...). Read-only.
     - ${HOME}/.config/cheese:/data${HOME}/.config/cheese:ro
     # The ONLY writable mount: search-job state + download artifacts.

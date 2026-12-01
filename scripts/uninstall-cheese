@@ -27,34 +27,46 @@ if [[ "$remove_images" == "y" || "$remove_images" == "Y" ]]; then
     # the old ACR-tagged images.
     REPO_NAME="cheese.azurecr.io 815935788477.dkr.ecr.us-east-1.amazonaws.com"
 
-    # Find image IDs whose repository starts with a registry prefix.
-    # NOTE: `docker images "$REPO_NAME"` matches only an *exact* repository
-    # name, so it never matches nested paths like
-    # cheese.azurecr.io/on-prem/.../cheese-customer. List all and filter.
-    image_ids=$(docker images --format '{{.ID}} {{.Repository}}' \
-        | awk -v prefixes="$REPO_NAME" '
-            BEGIN { n = split(prefixes, p, " ") }
-            { for (i = 1; i <= n; i++) if (index($2, p[i] "/") == 1) { print $1; next } }' \
+    # Only the classic stack's own repositories. The registry also serves
+    # CHEESE V2 and other DeepMedChem products; matching on the registry alone
+    # deleted their images (and force-removed their containers) from a host
+    # that runs both.
+    CLASSIC_REPOS="on-prem/cheese/cheese-database on-prem/cheese/cheese-orchestrator on-prem/cheese-search-ui/ on-prem/cheese-electrostatics-inference/ on-prem/cheese-inference/ on-prem/cheese-alignment-service/ on-prem/ketcher/"
+
+    # References (repo:tag, or repo@digest for an untagged pull) rather than
+    # image IDs: removing a reference leaves any other tag on the same image
+    # alone. NOTE: `docker images "$REPO_NAME"` matches only an *exact*
+    # repository name, so list all and filter.
+    image_refs=$(docker images --digests --format '{{.Repository}} {{.Tag}} {{.Digest}}' \
+        | awk -v prefixes="$REPO_NAME" -v repos="$CLASSIC_REPOS" '
+            BEGIN { n = split(prefixes, p, " "); m = split(repos, r, " ") }
+            { for (i = 1; i <= n; i++) for (j = 1; j <= m; j++) {
+                want = p[i] "/" r[j]
+                if ($1 == want || (substr(r[j], length(r[j])) == "/" && index($1, want) == 1)) {
+                  if ($2 != "<none>") print $1 ":" $2; else if ($3 != "<none>") print $1 "@" $3
+                  next } } }' \
         | sort -u)
 
-    if [[ -z "$image_ids" ]]; then
-        echo "No Docker images found for $REPO_NAME."
+    if [[ -z "$image_refs" ]]; then
+        echo "No CHEESE Docker images found for $REPO_NAME."
     else
-        for id in $image_ids; do
-            # Stop and remove any containers based on this image, otherwise
+        for ref in $image_refs; do
+            # Remove this stack's own containers based on the image, otherwise
             # `docker rmi` refuses to delete an image that is still in use.
-            containers=$(docker ps -aq --filter "ancestor=$id")
+            # Only this compose project (default `cheese`): another deployment on the
+            # host may run the same image, and its containers are not ours.
+            containers=$(docker ps -aq --filter "ancestor=$ref" \
+                --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME:-cheese}")
             if [[ -n "$containers" ]]; then
-                echo "Removing containers using image $id: $containers"
+                echo "Removing containers using image $ref: $containers"
                 docker rm -f $containers
             fi
 
-            echo "Removing image ID: $id"
-            # -f forces removal even when the image carries multiple tags or
-            # is otherwise referenced; continue on error so one stuck image
-            # does not abort the rest of the cleanup.
-            if ! docker rmi -f "$id"; then
-                echo "Warning: failed to remove image $id; continuing." >&2
+            echo "Removing image: $ref"
+            # Continue on error so one stuck image does not abort the rest of
+            # the cleanup.
+            if ! docker rmi "$ref"; then
+                echo "Warning: could not remove image $ref (still used by a container outside this stack?); continuing." >&2
             fi
         done
         echo "Docker images for $REPO_NAME removed."

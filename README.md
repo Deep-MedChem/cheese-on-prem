@@ -62,7 +62,7 @@ committing to a download.
 
 | | Size |
 |---|---|
-| The whole catalogue (16 databases) | **≈ 5.4 TB** |
+| The whole catalogue (15 databases) | **≈ 5.4 TB** |
 | Largest single database (`enamine_new`) | ≈ 1.2 TB |
 | Smallest single database (`enamine_amino_acids`) | ≈ 625 MB |
 | A typical useful starting set (e.g. ZINC15 + MCULE in-stock + MolPort) | ≈ 135 GB |

@@ -123,7 +123,8 @@ if [ ! "$env_file" = "" ]; then
     # Initializing license file
 
 else
-    exit "Please specify an environment configuration file. To do that, please modify the template in config/cheese-env.conf.template"    
+    echo "Please specify an environment configuration file. To do that, please modify the template in config/cheese-env.conf.template"
+    exit 1
 
 fi
 
