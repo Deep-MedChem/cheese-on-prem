@@ -25,6 +25,8 @@ on:
       - "config/cheese-dev-libraries.tsv"
       - "scripts/assert-develop-profile.py"
       - "scripts/_engine-config"
+      - "scripts/assert-catalog-subset.sh"
+      - ".github/workflows/assert-catalog-subset.yml"
   schedule:
     - cron: "17 6 * * 1"        # Mondays, catches drift originating elsewhere
   workflow_dispatch:
