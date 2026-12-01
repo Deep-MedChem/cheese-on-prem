@@ -159,6 +159,8 @@ without Docker access it still writes the install and host files.
 
 Install the SDK from the wheelhouse shipped in the customer bundle. The command uses the bundled wheels with `--no-index --require-hashes`.
 
+The wheels are built for CPython 3.11, and the command needs that interpreter with its `venv` module on the host. Ubuntu 24.04 ships Python 3.12 and no 3.11, so install 3.11 from your internal distribution first.
+
 ```bash
 cheese v2 sdk-install --venv ~/cheese-sdk --python python3.11
 source ~/cheese-sdk/bin/activate

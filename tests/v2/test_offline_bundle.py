@@ -374,7 +374,12 @@ class OfflineBundleTest(unittest.TestCase):
 
     def test_shipped_profile_downloads_only_seven_legacy_prefixes(self):
         aws = self.tmp / "fakebin/aws"
-        aws.write_text("#!/bin/sh\nif [ \"$1 $2\" = 's3 sync' ]; then echo \"$3\" >> \"$HOME/prefixes\"; fi\n")
+        # Every call must name the profile explicitly: AWS_PROFILE in the environment
+        # does not make the CLI assume the pull role.
+        aws.write_text(
+            "#!/bin/sh\n[ \"$1 $2\" = '--profile onprem' ] || { echo \"aws called without --profile onprem: $*\" >&2; exit 2; }\n"
+            "shift 2\nif [ \"$1 $2\" = 's3 sync' ]; then echo \"$3\" >> \"$HOME/prefixes\"; fi\n"
+        )
         aws.chmod(0o755)
         env = {"CHEESE_AWS_ACCESS_KEY_ID": "fixture", "CHEESE_AWS_SECRET_ACCESS_KEY": "fixture", "CHEESE_AWS_RUNNER": "host"}
         profile = REPO / "config/cheese-dev-libraries.tsv"

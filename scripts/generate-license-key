@@ -29,4 +29,7 @@ FULL_IMAGE_NAME="${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com
 
 set -e
 
-docker run -it -w /opt/cheese/cheese_database --entrypoint python --rm $FULL_IMAGE_NAME -c "from generate_license_ID import main;print('Your license key is'); main()"
+# -t only with a terminal: under automation `docker run -it` fails with
+# "the input device is not a TTY" before the key is ever printed.
+tty_opt=""; [ -t 0 ] && tty_opt="-it"
+docker run $tty_opt -w /opt/cheese/cheese_database --entrypoint python --rm $FULL_IMAGE_NAME -c "from generate_license_ID import main;print('Your license key is'); main()"
