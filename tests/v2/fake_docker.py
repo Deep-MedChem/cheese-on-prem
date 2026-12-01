@@ -12,7 +12,9 @@ Knobs (in the state file): "preflight_exit" (exit code of `docker run`),
 "image_meta" (image ID -> {"repo_digests", "labels"} for `image inspect`).
 """
 
+import io
 import json
+import tarfile
 import os
 import sys
 from pathlib import Path
@@ -123,11 +125,26 @@ def main(args):
         if args[0] == "save":
             output = option(args, "-o")
             refs = [a for a in args[1:] if a not in ("-o", output)]
-            Path(output).write_text(json.dumps({ref: resolve(state, ref) for ref in refs}))
+            records = []
+            for ref in refs:
+                image_id = resolve(state, ref)
+                config = state.get("image_meta", {}).get(image_id, {}).get("config_id", image_id)
+                records.append({"Config": "blobs/sha256/" + config[7:], "RepoTags": [ref]})
+            body = json.dumps(records).encode()
+            with tarfile.open(output, mode="w" if output else "w|",
+                              fileobj=None if output else sys.stdout.buffer) as tar:
+                info = tarfile.TarInfo("manifest.json")
+                info.size = len(body)
+                tar.addfile(info, io.BytesIO(body))
             return 0
         if args[0] == "load":
-            for ref, image_id in json.loads(Path(option(args, "-i")).read_text()).items():
-                state["images"][ref] = image_id
+            with tarfile.open(option(args, "-i")) as archive:
+                for record in json.load(archive.extractfile("manifest.json")):
+                    config = "sha256:" + record["Config"].split("/")[-1]
+                    native = state.get("import_ids", {}).get(config, config)
+                    for ref in record["RepoTags"]:
+                        state["images"][ref] = native
+                    state.setdefault("image_meta", {}).setdefault(native, {})["config_id"] = config
             return 0
         if args[0] == "tag":
             state["images"][args[2]] = resolve(state, args[1])

@@ -8,6 +8,7 @@ on:
     paths:
       - "v2/**"
       - "config/cheese-dev-libraries.tsv"
+      - "scripts/_v2-images"
       - "scripts/_v2-legacy"
       - "scripts/_engine-config"
       - "scripts/_library-profile"
@@ -20,6 +21,7 @@ on:
     paths:
       - "v2/**"
       - "config/cheese-dev-libraries.tsv"
+      - "scripts/_v2-images"
       - "scripts/_v2-legacy"
       - "scripts/_engine-config"
       - "scripts/_library-profile"

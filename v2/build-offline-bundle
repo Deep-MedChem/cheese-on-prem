@@ -123,9 +123,10 @@ if [[ "$UI_REF" == *@* ]] && ! docker image inspect "$UI_REF" >/dev/null 2>&1; t
   docker pull --quiet "$UI_REF" >/dev/null || die "could not pull $UI_REF (docker login to its registry first)"
 fi
 
-image_id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || die "image $1 is not present locally"; }
-BACKEND_ID="$(image_id "$BACKEND_REF")"
-UI_ID="$(image_id "$UI_REF")"
+# shellcheck source=scripts/_v2-images
+source "$REPO/scripts/_v2-images"
+BACKEND_TAG=$(archive_tag backend "$BACKEND_REF")
+UI_TAG=$(archive_tag ui "$UI_REF")
 # Registry digest and source revision of the UI build, as JSON values (null if unknown):
 # a digest ref names its own digest; a local image has one only if it was pushed or pulled.
 if [[ "$UI_REF" == *@* ]]; then
@@ -165,7 +166,10 @@ cli_commit="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
 [ -n "$(git -C "$REPO" status --porcelain 2>/dev/null)" ] && cli_commit="$cli_commit-dirty"
 
 log "Saving images (docker save $BACKEND_REF $UI_REF)..."
-docker save -o "$STAGE/images/images.tar" "$BACKEND_REF" "$UI_REF"
+docker save -o "$STAGE/images/images.tar" "$BACKEND_TAG" "$UI_TAG"
+configs=$(archive_config "$STAGE/images/images.tar" "$REPO/v2/archive-image-config.py" "$BACKEND_TAG" "$UI_TAG")
+mapfile -t image_ids <<<"$configs"
+BACKEND_ID=${image_ids[0]} UI_ID=${image_ids[1]}
 
 # ── metadata ─────────────────────────────────────────────────────────────────
 
@@ -192,9 +196,11 @@ CREATED_UTC=$CREATED
 CLI_COMMIT=$cli_commit
 BACKEND_SOURCE_REF=$BACKEND_REF
 BACKEND_IMAGE_ID=$BACKEND_ID
+BACKEND_ARCHIVE_TAG=$BACKEND_TAG
 CUSTOMER_LICENSED=$LICENSED
 UI_SOURCE_REF=$UI_REF
 UI_IMAGE_ID=$UI_ID
+UI_ARCHIVE_TAG=$UI_TAG
 MODEL_MANIFEST_SHA256=$model_sha
 RELEASE_PUBLIC_KEY_SHA256=$key_sha
 SDK_INCLUDED=$([ -n "$SDK" ] && echo true || echo false)
