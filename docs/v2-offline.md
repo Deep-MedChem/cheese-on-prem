@@ -17,6 +17,8 @@ unchanged; V2 lives under `cheese v2 ...`.
 
 ## 1. Build the bundle (connected build host)
 
+The producer needs Python 3 to read the tagged Docker archive manifest. It records each portable image configuration digest. Docker Engine's classic and containerd image stores can import the same media even when they assign different local IDs. The customer host can use the bundled Python runtime for image verification.
+
 Build the production Classic search interface from the on-prem branch of `cheese-search-ui`.
 Its site-local gateway sends searches to V2. On the build host, set `ui_repo` to that checkout:
 
