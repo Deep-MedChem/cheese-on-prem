@@ -11,7 +11,7 @@ unchanged; V2 lives under `cheese v2 ...`.
 | Site URL for browser and Python SDK, including the optional legacy catalog | `http://127.0.0.1:18780/` |
 | Installed editor revision and file hashes | `http://127.0.0.1:18780/ketcher/build-info.json` |
 | Direct V2 backend | `http://127.0.0.1:18781/` (`/health/live`, `/health/ready`, `/api/v2/docs`) |
-| Host requirements | Linux, bash, coreutils, Docker Engine with the compose v2 plugin |
+| Host requirements | Linux x86-64, bash, coreutils, Docker Engine with the compose v2 plugin; CPU, memory and disk in [v2-system-requirements.md](v2-system-requirements.md) |
 
 ---
 
@@ -248,10 +248,10 @@ cheese v2 update --bundle /srv/cheese-media/cheese-v2-bundle --trusted-digest sh
 
   ```
   # /etc/cheese/transfer.curl (mode 0600)
-  user = "jnj-cheese"
+  user = "<transfer-user>"
   key = "/home/operator/.ssh/cheese_transfer"
   pubkey = "/home/operator/.ssh/cheese_transfer.pub"
-  # or for a password:  user = "jnj-cheese:<password>"
+  # or for a password:  user = "<transfer-user>:<password>"
   # proxy = "http://proxy.example.com:3128"
   # cacert = "/etc/ssl/certs/internal-ca.pem"
   ```
