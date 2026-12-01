@@ -149,8 +149,12 @@ class DockerIntegrationTest(unittest.TestCase):
         cls.digest = out.strip().splitlines()[-1].split("=", 1)[1]
         cls.short = cls.digest[7:19]
         cls.tags += [f"cheese-v2/backend:{cls.short}", f"cheese-v2/ui:{cls.short}"]
-        # Drop the stand-in tags so install has to `docker load` them back.
-        run("docker", "rmi", *cls.tags[:2])
+        # Remove producer and archive tags so installation must restore every
+        # image from the verified tar, as it would on a customer machine.
+        metadata = dict(line.split("=", 1) for line in (cls.bundle / "bundle.env").read_text().splitlines())
+        transfer = [metadata[f"{role}_ARCHIVE_TAG"] for role in ("BACKEND", "UI")]
+        run("docker", "rmi", *cls.tags[:2], *transfer)
+        cls.tags += transfer
 
         cls.home = cls.tmp / "home"
         cls.home.mkdir()

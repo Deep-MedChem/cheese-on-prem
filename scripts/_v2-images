@@ -1,0 +1,35 @@
+# A Docker daemon can expose an OCI image manifest or config as its local .Id.
+# The transfer tag is preserved across image stores and its config hash is portable.
+archive_tag() {
+  local role=$1 ref=$2 id tag
+  id=$(docker image inspect --format '{{.Id}}' "$ref") || { echo "image $ref is not present locally" >&2; return 1; }
+  [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+  tag="cheese-v2/transfer-${role}:${id#sha256:}"
+  docker tag "$id" "$tag" || return 1
+  printf '%s' "$tag"
+}
+
+archive_config() {
+  local archive=$1 parser=$2; shift 2
+  tar -xOf "$archive" manifest.json | python3 -I "$parser" "$@"
+}
+
+# Called only after loading trusted archive bytes, or for a tag with a known
+# content-addressed local ID. Return a daemon-local ID suitable for docker tag/run.
+verified_image_id() {
+  local tag=$1 expected=$2 parser=$3 runner=$4 id actual
+  id=$(docker image inspect --format '{{.Id}}' "$tag") || return 1
+  if [[ "$id" != "$expected" && "${id#sha256:}" != "${tag##*:}" ]]; then
+    # Some image stores synthesize a new manifest on import. The exported tag
+    # must still reference the exact same image configuration and layer diff IDs.
+    if command -v python3 >/dev/null 2>&1; then
+      actual=$(docker save "$tag" | tar -xO manifest.json | python3 -I "$parser" "$tag") || return 1
+    else
+      actual=$(docker save "$tag" | tar -xO manifest.json | docker run --rm -i --network none \
+        --cap-drop ALL --security-opt no-new-privileges:true -v "$parser:/verify-config.py:ro" \
+        --entrypoint python "$runner" -I /verify-config.py "$tag") || return 1
+    fi
+    [[ "$actual" == "$expected" ]] || return 1
+  fi
+  printf '%s' "$id"
+}

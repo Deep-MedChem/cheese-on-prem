@@ -57,12 +57,22 @@ legacy_enable() {
   local -A engine=()
   read_kv "$media/engine.env" engine
   [[ "${engine[IMAGE_ID]:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid legacy engine image ID"
-  if ! docker image inspect "${engine[IMAGE_ID]}" >/dev/null 2>&1; then
+  local ref="${engine[ARCHIVE_TAG]:-${engine[IMAGE_ID]}}" actual
+  actual=$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null) || actual=""
+  if [[ -z "$actual" || ( "$actual" != "${engine[IMAGE_ID]}" && "${actual#sha256:}" != "${ref##*:}" ) ]]; then
     docker load -i "$media/engine.tar"
   fi
-  [[ "$(docker image inspect --format '{{.Id}}' "${engine[IMAGE_ID]}")" = "${engine[IMAGE_ID]}" ]] || die "legacy engine image does not match the media"
+  if [[ -n "${engine[ARCHIVE_TAG]:-}" ]]; then
+    # shellcheck source=scripts/_v2-images
+    source "$SCRIPT_DIR/_v2-images"
+    actual=$(verified_image_id "$ref" "${engine[IMAGE_ID]}" "$SCRIPT_DIR/../v2/archive-image-config.py" "$ref") \
+      || die "legacy engine image does not match the archive config"
+  else
+    actual=$(docker image inspect --format '{{.Id}}' "$ref")
+    [[ "$actual" == "${engine[IMAGE_ID]}" ]] || die "legacy engine image does not match the media"
+  fi
   local tag="cheese-v2/legacy:${TRUSTED:0:12}"
-  docker tag "${engine[IMAGE_ID]}" "$tag"
+  docker tag "$actual" "$tag"
   local dest="$PREFIX/state/legacy-$TRUSTED"
   cp "$media/engine.yaml" "$media/libraries.tsv" "$work/"
   {
