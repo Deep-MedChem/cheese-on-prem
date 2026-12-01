@@ -15,7 +15,9 @@ on:
       - "scripts/download-dbs"
       - "scripts/cheese"
       - "scripts/cheese-v2"
+      - "scripts/uninstall-cheese"
       - "tests/v2/**"
+      - "tests/classic/**"
       - ".github/workflows/v2-offline.yml"
   pull_request:
     paths:
@@ -28,7 +30,9 @@ on:
       - "scripts/download-dbs"
       - "scripts/cheese"
       - "scripts/cheese-v2"
+      - "scripts/uninstall-cheese"
       - "tests/v2/**"
+      - "tests/classic/**"
 
 jobs:
   test:
@@ -39,3 +43,5 @@ jobs:
         run: shellcheck -x scripts/cheese-v2 v2/build-offline-bundle v2/build-legacy-media v2/install.sh
       - name: unit tests
         run: python3 -m unittest discover -s tests/v2 -v
+      - name: classic CLI tests
+        run: python3 -m unittest discover -s tests/classic -v

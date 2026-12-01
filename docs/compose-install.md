@@ -157,7 +157,9 @@ cheese uninstall
 
 Following the prompts, you chose to delete all or either of:
 - cheese environment
-- cheese images
+- cheese images: the Classic images this installation uses. Images of another
+  installation on the host, older pulls and CHEESE V2 images stay; the command
+  says how many it left.
 - cheese scripts
 
 ## What's under the hood
