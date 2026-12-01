@@ -159,8 +159,12 @@ Memory sizing: [docs/v2-system-requirements.md](../docs/v2-system-requirements.m
 
 ### 3. Install
 
+The chart is in the same registry as the images, one tag per release:
+
 ```bash
-helm install cheese oci://ghcr.io/deep-medchem/charts/cheese --version <release> \
+aws ecr get-login-password --profile dmch-cheese --region us-east-1 \
+  | helm registry login 815935788477.dkr.ecr.us-east-1.amazonaws.com --username AWS --password-stdin
+helm install cheese oci://815935788477.dkr.ecr.us-east-1.amazonaws.com/on-prem/cheese/charts/cheese --version <release> \
   -n cheese -f values-minimal.yaml -f my-site.yaml --timeout 2h
 ```
 
@@ -226,7 +230,9 @@ API's base URL; publish it with `platform.ingress`, behind your authentication.
 ## Upgrade and rollback
 
 ```bash
-helm upgrade cheese oci://ghcr.io/deep-medchem/charts/cheese --version <new release> \
+aws ecr get-login-password --profile dmch-cheese --region us-east-1 \
+  | helm registry login 815935788477.dkr.ecr.us-east-1.amazonaws.com --username AWS --password-stdin
+helm upgrade cheese oci://815935788477.dkr.ecr.us-east-1.amazonaws.com/on-prem/cheese/charts/cheese --version <new release> \
   -n cheese -f values-minimal.yaml -f my-site.yaml --timeout 2h    # the new release's values-minimal.yaml
 ```
 
@@ -303,7 +309,7 @@ package for it with `scripts/package-offline release.yaml <output dir>`.
 | `platform` `OOMKilled`, restarts in warm-up | memory below the libraries' peak | raise `platform.resources` (request = limit); check node allocatable |
 | `platform` `Pending` | no node with that much free memory, or the RWO volume is on another node | `kubectl -n cheese describe pod -l app.kubernetes.io/component=platform`; bigger node or RWX |
 | the no-egress check connects | the network plugin ignores NetworkPolicy | enable enforcement (EKS: VPC CNI network policy) |
-| `helm pull` from GHCR: `unauthorized` | the chart is not public | use the `.tgz` from your onboarding pack |
+| `helm install`/`upgrade`: `unauthorized` or `403` from the registry | Helm's registry login expired (12 h) | run the `helm registry login` from [3. Install](#3-install) again |
 | UI 502/504 on long searches; `helm` timeout | ingress read timeout; Helm's 5-minute default | controller timeout ≥ 600 s; `--timeout 2h` |
 
 ## Upgrading from chart 0.x

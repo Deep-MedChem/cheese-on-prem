@@ -50,7 +50,9 @@ platformUi:
 ```
 
 ```bash
-helm install cheese oci://ghcr.io/deep-medchem/charts/cheese --version <release> \
+aws ecr get-login-password --profile dmch-cheese --region us-east-1 \
+  | helm registry login 815935788477.dkr.ecr.us-east-1.amazonaws.com --username AWS --password-stdin
+helm install cheese oci://815935788477.dkr.ecr.us-east-1.amazonaws.com/on-prem/cheese/charts/cheese --version <release> \
   -n cheese -f values-minimal.yaml -f my-site.yaml --timeout 2h
 ```
 
