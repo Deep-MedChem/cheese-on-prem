@@ -34,6 +34,13 @@ onprem:
   registry: 815935788477.dkr.ecr.us-east-1.amazonaws.com   # your mirror, or "" for node-local images
   pullSecret: cheese-ecr-pull              # "" → no imagePullSecrets
 
+# Disconnected customer installation. Layer values-offline.yaml and site values.
+offline:
+  enabled: false
+  identityProbe: false                     # Job templates: helm template --show-only, docs/airgap.md
+  importMedia: ""                          # extracted core bundle on the licensed node
+  trustedDigest: ""                        # sha256 of its SHA256SUMS
+
 # --- Volumes -----------------------------------------------------------------
 # Data claim: releases/ and models/, written by releaseSync, read-only to pods.
 # State claim: licensing/ and the agent state file.

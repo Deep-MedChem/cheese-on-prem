@@ -1,0 +1,9 @@
+# Site answers, layered on values-offline.yaml. Copy to site.yaml and edit.
+onprem:
+  registry: registry.example.com/cheese     # site registry, plus a repository key if it needs one
+platform:
+  nodeSelector:
+    kubernetes.io/hostname: node-1          # the licensed node
+  libraries:                                # database_ids from the release notes
+    mcule-aa-in-stock: { enabled: true }
+    vast-2026-h2: { enabled: true }

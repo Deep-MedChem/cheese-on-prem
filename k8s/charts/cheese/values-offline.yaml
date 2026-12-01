@@ -1,0 +1,24 @@
+# Use with the released, verified local chart and your site.yaml.
+# Kubernetes nodes pull only from the site registry. Both services stay ClusterIP.
+offline:
+  enabled: true
+onprem:
+  registry: ""                 # required: site registry, optionally plus Artifactory repository key
+  pullSecret: cheese-registry
+data:
+  existingClaim: cheese-data
+releaseSync:
+  enabled: false
+licensingAgent:
+  enabled: false
+platform:
+  licence:
+    existingSecret: cheese-offline-license
+  extraEnv:
+    - {name: DMC_CATALOGUE_SUBSTRUCTURE_MODE, value: light}
+    - {name: DMC_CATALOGUE_ROWS_STORAGE, value: mmap}
+platformUi:
+  ingress:
+    enabled: false
+networkPolicy:
+  enabled: true

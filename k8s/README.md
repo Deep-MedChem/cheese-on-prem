@@ -4,6 +4,8 @@ One Helm chart, `charts/cheese`, runs the CHEESE search platform in your
 cluster: the search API, the search UI, the licence agent and a job that fetches
 the search libraries onto your storage.
 
+For an air-gapped site or private Artifactory mirror, follow the [disconnected installation guide](docs/airgap.md). [`site-install`](docs/quick-airgap.md) runs its cluster steps in one or two commands. That profile uses two containers, a preloaded volume and a node-bound licence. The connected profile below uses the licensing agent and S3.
+
 ## What runs, and what leaves the cluster <kbd>👤 start here</kbd>
 
 | Pod | Image | Talks to |
@@ -279,15 +281,13 @@ Without the CronJob, recreate `cheese-ecr-pull` as in [The three Secrets](#the-t
 | Memory | `platform.resources`: memory request must equal the limit (the render enforces it), so the API is the last pod evicted. Default 32Gi (full set, node ≥ 48 GiB) |
 | Warm cache | `platform.cache.type: pvc` keeps the model snapshot and indexes across restarts; requires `strategy: Recreate` |
 | Replicas | the API runs one replica |
-| Pod Security | Everything fits `baseline`. `restricted` fits except the root init containers that hand a folder to the service user (release sync, licence agent, cache PVC). Disable them (`releaseSync.prepareDataDir`, `licensingAgent.prepareDataDir.enabled`) if you prepare the folders yourself |
+| Pod Security | Everything fits `baseline`. `restricted` fits except the root init containers that hand a folder to the service user (release sync, licence agent, cache PVC). Disable them (`releaseSync.prepareDataDir`, `licensingAgent.prepareDataDir.enabled`) if you prepare the folders yourself. `values-offline.yaml` mounts the node's `/etc/machine-id`, which needs `privileged` |
 
 ## Air-gapped clusters
 
-| Need | Do |
-|---|---|
-| Images | mirror them into your registry: [docs/image-pulls.md](docs/image-pulls.md#option-1-mirror-the-images-into-your-registry) |
-| Libraries | `releaseSync.enabled: false` and seed the volume ([docs/pvc-data-runbook.md](docs/pvc-data-runbook.md#fill-it-without-network-access-air-gapped)), or an S3-compatible mirror (`releaseSync.endpointUrl`, `roleArn: ""`) |
-| Licence | an offline file: [docs/licensing-agent.md](docs/licensing-agent.md#v0-an-offline-licence-file) |
+Follow [docs/airgap.md](docs/airgap.md): images by digest into your registry, libraries from
+the core bundle onto your volume, a licence file bound to one node. DeepMedChem builds the
+package for it with `scripts/package-offline release.yaml <output dir>`.
 
 ## Troubleshooting
 
@@ -327,10 +327,12 @@ of them, naming the key.
 
 ```
 k8s/
-  charts/cheese/            the chart; values.yaml (reference), values-minimal.yaml, values-quickstart.yaml
+  charts/cheese/            the chart; values.yaml (reference), values-minimal.yaml, values-offline.yaml, values-quickstart.yaml
+  scripts/                  offline package, image transfer, data import, site check, support bundle
   tests/render.sh           lint, renders, kubeconform and render-guard tests (CI: k8s-chart workflow)
-  docs/                     architecture, data volume, image pulls, licensing, production checklist, partner deployment
+  docs/                     architecture, data volume, image pulls, licensing, production checklist, partner deployment, air-gapped install
   local-dev/                kind test cluster
+  manifests/offline/        air-gapped site values, data claim and egress examples
   manifests/base/           namespace and image-pull Secret examples
   manifests/ecr-refresh/    CronJob that renews the image pull Secret
 ```
