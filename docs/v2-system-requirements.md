@@ -92,7 +92,7 @@ search API itself has no outbound network.
 | nodes (image pulls) | `public.ecr.aws` | the `aws-cli` image of the library sync Job |
 | library sync Job | `s3.us-east-1.amazonaws.com`, `*.s3.us-east-1.amazonaws.com`, `sts.amazonaws.com` | download libraries and the model |
 | licence agent | `licensing.deepmedchem.com`, the Kubernetes API | daily licence renewal (not needed with an offline licence file) |
-| your workstation | `ghcr.io` | the Helm chart, if you pull it rather than receive the package |
+| your workstation | `815935788477.dkr.ecr.us-east-1.amazonaws.com` | the Helm chart, if you pull it rather than receive the package |
 
 Install: the Helm chart under [k8s/](../k8s/).
 
