@@ -23,6 +23,9 @@ that matches your infrastructure — each is self-contained and has its own guid
 Both install types run the same product images and read the same databases. They
 differ only in how the containers are orchestrated.
 
+CHEESE V2 hardware, disk and network sizing, for a single host or a cluster:
+**[docs/v2-system-requirements.md](docs/v2-system-requirements.md)**.
+
 ---
 
 ## What you need, whichever install you choose
