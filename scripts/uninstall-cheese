@@ -3,7 +3,7 @@
 echo "Uninstalling CHEESE..."
 
 read -p "1. Remove configuration files (y/n)? " remove_config
-read -p "2. Remove images (y/n)? " remove_images
+read -p "2. Remove images — every CHEESE Classic image on this host, all tags and cached digests (y/n)? " remove_images
 read -p "3. Remove scripts (y/n)? " remove_scripts
 
 # Example paths – change as needed
@@ -31,6 +31,12 @@ if [[ "$remove_images" == "y" || "$remove_images" == "Y" ]]; then
     # CHEESE V2 and other DeepMedChem products; matching on the registry alone
     # deleted their images (and force-removed their containers) from a host
     # that runs both.
+    #
+    # Within these repositories the removal is HOST-WIDE: every tag and cached
+    # digest goes, including an older image another install kept for rollback.
+    # Only an image still used by some container survives (`rmi` without -f
+    # refuses). This assumes one Classic install per host, which the prompt
+    # above now states.
     CLASSIC_REPOS="on-prem/cheese/cheese-database on-prem/cheese/cheese-orchestrator on-prem/cheese-search-ui/ on-prem/cheese-electrostatics-inference/ on-prem/cheese-inference/ on-prem/cheese-alignment-service/ on-prem/ketcher/"
 
     # References (repo:tag, or repo@digest for an untagged pull) rather than
