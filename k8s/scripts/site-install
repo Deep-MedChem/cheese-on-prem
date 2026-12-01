@@ -62,14 +62,16 @@ class Site:
         self.chart = ["cheese", str(charts[0]), "-f", str(KIT / "values-offline.yaml"), "-f", str(args.site)]
         self.version = charts[0].name[len("cheese-"):-len(".tgz")]
 
-    def run(self, command, stdin=None):  # secrets travel on stdin, never in command
+    def run(self, command, stdin=None, private=False):  # secrets travel on stdin, never in command
         done = subprocess.run(command, input=stdin, capture_output=True, text=True)
         if done.returncode:
+            if private:
+                raise Failed("kubectl refused the licence Secret write. Check RBAC, admission policy and concurrent updates.")
             raise Failed(f"{command[0]}: {done.stderr.strip()}")
         return done.stdout
 
-    def kube(self, *command, stdin=None):
-        return self.run(self.kubectl + list(command), stdin)
+    def kube(self, *command, stdin=None, private=False):
+        return self.run(self.kubectl + list(command), stdin, private)
 
     def get(self, *what):
         """The object as JSON, or None when it does not exist."""
@@ -95,9 +97,9 @@ class Site:
         self.node = spec["nodeSelector"]["kubernetes.io/hostname"]
         self.license = volumes["licence-v0"]["secret"]["secretName"]
         self.key = volumes["licence-v0"]["secret"]["items"][0]["key"]
-        claim = volumes["data"]["persistentVolumeClaim"]["claimName"]
-        if not self.get("pvc", claim):
-            raise Failed(f"no PVC {claim} in namespace {self.args.namespace}")
+        self.claim = volumes["data"]["persistentVolumeClaim"]["claimName"]
+        if not self.get("pvc", self.claim):
+            raise Failed(f"no PVC {self.claim} in namespace {self.args.namespace}")
         for pull in spec.get("imagePullSecrets", []):
             if (self.get("secret", pull["name"]) or {}).get("type") != "kubernetes.io/dockerconfigjson":
                 raise Failed(f"no registry credential Secret {pull['name']} in namespace {self.args.namespace}")
@@ -187,22 +189,25 @@ class Site:
         data = {self.key: base64.b64encode(raw).decode()}
         if secret is None:
             body = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": self.license}, "data": data}
-            return lambda: self.kube("create", "-f", "-", stdin=json.dumps(body))
+            return lambda: self.kube("create", "-f", "-", stdin=json.dumps(body), private=True)
         if current == data[self.key]:
             return None
         if current and not self.args.replace_license:
             raise Failed(f"Secret {self.license} holds a different licence: add --replace-license to replace it")
         # Other keys stay. The annotation is a copy of the old licence, if kubectl apply made the Secret.
-        body = {"data": data, "metadata": {"annotations": {"kubectl.kubernetes.io/last-applied-configuration": None}}}
+        body = {"data": data, "metadata": {"resourceVersion": secret["metadata"]["resourceVersion"], "annotations": {"kubectl.kubernetes.io/last-applied-configuration": None}}}
         return lambda: self.kube("patch", "secret", self.license, "--type=merge", "--patch-file=/dev/stdin",
-                                 stdin=json.dumps(body))
+                                 stdin=json.dumps(body), private=True)
 
     def check_data(self):
         if self.args.media or self.args.data_present:
             return
         live = self.get("deployment", "cheese-platform")
         ready = live and live.get("status", {}).get("availableReplicas")
-        if not (ready and self.pins.items() <= self.pins_of(live).items()):
+        same_volume = ready and any(
+            v["name"] == "data" and v.get("persistentVolumeClaim", {}).get("claimName") == self.claim
+            for v in live["spec"]["template"]["spec"]["volumes"])
+        if not (same_volume and self.pins.items() <= self.pins_of(live).items()):
             raise Failed("the running release does not prove this data is on the volume: "
                          "add --media and --core-digest, or --data-present if it was imported another way")
 
