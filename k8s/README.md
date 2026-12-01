@@ -181,7 +181,7 @@ kubectl -n cheese logs -f deploy/dmch-licensing-agent -c agent     # "license fi
 
 | Stage | Expect | Normal duration |
 |---|---|---|
-| licence agent 1/1 | activation, first licence file | < 1 min |
+| licence agent 1/1 | activation, first licence file. Until it exists the API container exits with `No license found` and restarts, usually once | < 1 min |
 | sync Job | `identity: …assumed-role/cheese-onprem-pull/…`, then `fetch` / `ok` per library and the model | your bandwidth: ~60 GiB for the full set |
 | `wait-for-data` | exits when every manifest's sha256 matches | ends with the sync |
 | `platform` Running, not Ready | `/health/ready` answers 503 while libraries load | minutes for small sets, ~30 min for the full set |
