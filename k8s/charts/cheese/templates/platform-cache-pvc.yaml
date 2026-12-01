@@ -1,0 +1,18 @@
+{{- $c := .Values.platform.cache -}}
+{{- if and (eq $c.type "pvc") (not $c.pvc.existingClaim) -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cheese-platform-cache
+  labels:
+    {{- include "cheese.componentLabels" (list . "platform") | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ $c.pvc.size }}
+  {{- $sc := $c.pvc.className | default (include "cheese.storageClass" .) }}
+  {{- if and $sc (ne $sc "cheese-local-manual") }}
+  storageClassName: {{ $sc | quote }}
+  {{- end }}
+{{- end }}

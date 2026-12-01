@@ -1,0 +1,22 @@
+{{- if .Values.platformUi.enabled -}}
+{{- $s := .Values.platformUi.service -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: cheese-platform-ui
+  labels:
+    {{- include "cheese.componentLabels" (list . "platform-ui") | nindent 4 }}
+  {{- with $s.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $s.type }}
+  selector:
+    {{- include "cheese.componentSelectorLabels" (list . "platform-ui") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $s.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

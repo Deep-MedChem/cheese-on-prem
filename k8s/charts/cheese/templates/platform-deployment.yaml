@@ -1,0 +1,246 @@
+{{- $root := . -}}
+{{- $p := .Values.platform -}}
+{{- $mount := trimSuffix "/" .Values.data.mountPath -}}
+{{- $model := include "cheese.model" . | fromJson -}}
+{{- $la := .Values.licensingAgent -}}
+{{- $stateVol := include "cheese.stateVolumeName" . -}}
+{{- /* Guards. */ -}}
+{{- if not (has $p.strategy (list "Recreate" "RollingUpdate")) }}{{ fail (printf "platform.strategy %q: use Recreate or RollingUpdate" $p.strategy) }}{{ end -}}
+{{- if not (has $p.cache.type (list "emptyDir" "pvc")) }}{{ fail (printf "platform.cache.type %q: use emptyDir or pvc" $p.cache.type) }}{{ end -}}
+{{- if and (eq $p.cache.type "pvc") (eq $p.strategy "RollingUpdate") -}}
+{{- fail "platform.cache.type=pvc needs platform.strategy=Recreate: two pods cannot share the ReadWriteOnce cache" -}}
+{{- end -}}
+{{- $memReq := dig "requests" "memory" "" $p.resources -}}
+{{- $memLim := dig "limits" "memory" "" $p.resources -}}
+{{- if or (not $memReq) (ne (toString $memReq) (toString $memLim)) -}}
+{{- fail (printf "platform.resources: memory request (%v) must equal the memory limit (%v), so the pod is the last to be evicted" $memReq $memLim) -}}
+{{- end -}}
+{{- if not (or $la.enabled $p.licence.existingSecret) -}}
+{{- fail "platform needs a licence: set licensingAgent.enabled=true (v1) or platform.licence.existingSecret (offline v0 file)" -}}
+{{- end -}}
+{{- $reserved := list "ENVIRONMENT" "ONPREM_SEARCH_ONLY" "LOCAL_LIBRARY_MANIFESTS_JSON" "MODEL_ROOT" "MODEL_MANIFEST_SHA256" "RELEASE_PUBLIC_KEY_B64" "CORS_ORIGINS" "DMC_LICENSE_FILE" "DMC_LICENSE_V1_FILE" "DMC_LICENSE" -}}
+{{- range $p.extraEnv }}{{ if has .name $reserved }}{{ fail (printf "platform.extraEnv cannot set %s (part of the release contract)" .name) }}{{ end }}{{ end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cheese-platform
+  labels:
+    {{- include "cheese.componentLabels" (list $root "platform") | nindent 4 }}
+spec:
+  # One replica: memory per extra replica is not measured yet.
+  replicas: 1
+  revisionHistoryLimit: {{ include "cheese.revisionHistoryLimit" (list $root $p) }}
+  strategy:
+    {{- if eq $p.strategy "RollingUpdate" }}
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    {{- else }}
+    type: Recreate
+    {{- end }}
+  selector:
+    matchLabels:
+      {{- include "cheese.componentSelectorLabels" (list $root "platform") | nindent 6 }}
+  template:
+    metadata:
+      {{- with $p.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "cheese.componentSelectorLabels" (list $root "platform") | nindent 8 }}
+    spec:
+      {{- with (include "cheese.imagePullSecrets" $root) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ $p.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml $p.podSecurityContext | nindent 8 }}
+      {{- if or $p.waitForData (and (eq $p.cache.type "pvc") (not $p.cache.pvc.existingClaim)) }}
+      initContainers:
+        {{- if $p.waitForData }}
+        # Waits for releaseSync on a first install; fails on a manifest that does not match the release.
+        - name: wait-for-data
+          image: {{ include "cheese.image" (list $root $p.image "dmc-platform-backend") | quote }}
+          imagePullPolicy: {{ $p.image.pullPolicy }}
+          command: ["python", "-I", "-c"]
+          args:
+            - |
+              import hashlib, sys, time
+              want = [line.rsplit("=", 1) for line in sys.argv[1:]]
+              last = 0.0
+              while True:
+                  missing, bad = [], []
+                  for path, sha in want:
+                      try:
+                          with open(path, "rb") as handle:
+                              got = hashlib.sha256(handle.read()).hexdigest()
+                      except FileNotFoundError:
+                          missing.append(path)
+                          continue
+                      if got != sha:
+                          bad.append(f"{path}: sha256 {got}, release says {sha}")
+                  if bad:
+                      sys.exit("release data does not match the release:\n  " + "\n  ".join(bad))
+                  if not missing:
+                      print(f"release data present ({len(want)} manifests)", flush=True)
+                      break
+                  if time.monotonic() - last >= 60:
+                      print("waiting for release data:\n  " + "\n  ".join(missing), flush=True)
+                      last = time.monotonic()
+                  time.sleep(10)
+            {{- range (include "cheese.releaseChecks" $root | trim | splitList "\n") }}
+            - {{ . | quote }}
+            {{- end }}
+          securityContext:
+            {{- toYaml $p.securityContext | nindent 12 }}
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - name: data
+              mountPath: {{ printf "%s/releases" $mount | quote }}
+              subPath: releases
+              readOnly: true
+            - name: data
+              mountPath: {{ printf "%s/models" $mount | quote }}
+              subPath: models
+              readOnly: true
+        {{- end }}
+        {{- if and (eq $p.cache.type "pvc") (not $p.cache.pvc.existingClaim) }}
+        # Hand the cache volume root to the service user (non-recursive).
+        - name: prepare-cache
+          image: {{ include "cheese.image" (list $root $p.image "dmc-platform-backend") | quote }}
+          imagePullPolicy: {{ $p.image.pullPolicy }}
+          command: ["python", "-I", "-c", "import os; os.chown('/cache', {{ $p.podSecurityContext.runAsUser }}, {{ $p.podSecurityContext.runAsGroup }})"]
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL], add: [CHOWN] }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - name: cache
+              mountPath: /cache
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: platform
+          image: {{ include "cheese.image" (list $root $p.image "dmc-platform-backend") | quote }}
+          imagePullPolicy: {{ $p.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: ENVIRONMENT
+              value: production
+            - name: ONPREM_SEARCH_ONLY
+              value: "true"
+            - name: CORS_ORIGINS
+              value: ""
+            - name: LOCAL_LIBRARY_MANIFESTS_JSON
+              value: {{ include "cheese.libraryManifestsJson" $root | quote }}
+            - name: MODEL_ROOT
+              value: {{ printf "%s/models/%s" $mount $model.manifest_sha256 | quote }}
+            - name: MODEL_MANIFEST_SHA256
+              value: {{ $model.manifest_sha256 | quote }}
+            - name: RELEASE_PUBLIC_KEY_B64
+              value: {{ include "cheese.releasePublicKey" $root | quote }}
+            {{- if $p.licence.existingSecret }}
+            - name: DMC_LICENSE_FILE
+              value: {{ printf "/licenses/v0/%s" $p.licence.key | quote }}
+            {{- end }}
+            {{- if $la.enabled }}
+            - name: DMC_LICENSE_V1_FILE
+              value: {{ printf "/licenses/agent/%s" (base (include "cheese.licenseFileRelPath" $root)) | quote }}
+            {{- end }}
+            {{- with $p.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            {{- toYaml $p.startupProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml $p.readinessProbe | nindent 12 }}
+          livenessProbe:
+            {{- toYaml $p.livenessProbe | nindent 12 }}
+          securityContext:
+            {{- toYaml $p.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $p.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: {{ printf "%s/releases" $mount | quote }}
+              subPath: releases
+              readOnly: true
+            - name: data
+              mountPath: {{ printf "%s/models" $mount | quote }}
+              subPath: models
+              readOnly: true
+            {{- if $la.enabled }}
+            - name: {{ $stateVol }}
+              mountPath: /licenses/agent
+              subPath: {{ include "cheese.licenseDir" $root | quote }}
+              readOnly: true
+            {{- end }}
+            {{- if $p.licence.existingSecret }}
+            - name: licence-v0
+              mountPath: /licenses/v0
+              readOnly: true
+            {{- end }}
+            - name: cache
+              mountPath: /var/cache/dmc-platform
+            - name: runtime
+              mountPath: /var/lib/dmc-platform
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "cheese.dataClaimName" $root }}
+        {{- if and $la.enabled (eq $stateVol "state") }}
+        - name: state
+          persistentVolumeClaim:
+            claimName: {{ include "cheese.stateClaimName" $root }}
+        {{- end }}
+        {{- if $p.licence.existingSecret }}
+        - name: licence-v0
+          secret:
+            secretName: {{ $p.licence.existingSecret }}
+            defaultMode: 0444
+            items:
+              - key: {{ $p.licence.key }}
+                path: {{ $p.licence.key }}
+        {{- end }}
+        - name: cache
+          {{- if eq $p.cache.type "pvc" }}
+          persistentVolumeClaim:
+            claimName: {{ $p.cache.pvc.existingClaim | default "cheese-platform-cache" }}
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ $p.cache.sizeLimit }}
+          {{- end }}
+        - name: runtime
+          emptyDir:
+            sizeLimit: {{ $p.runtimeSizeLimit }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ $p.tmpSizeLimit }}
+      {{- with $p.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $p.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $p.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

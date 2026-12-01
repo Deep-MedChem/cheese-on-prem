@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Chart render tests: lint, profile renders, schema check, and one expected
+# failure per render guard. No cluster, no credentials.
+#
+#   k8s/tests/render.sh                  # needs helm and docker (kubeconform)
+#   HELM=/path/to/helm KUBECONFORM="kubeconform" k8s/tests/render.sh
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+chart_src="$here/../charts/cheese"
+HELM="${HELM:-helm}"
+KUBE_VERSION="${KUBE_VERSION:-1.28.0}"
+KUBECONFORM_IMAGE="ghcr.io/yannh/kubeconform:v0.6.7@sha256:0925177fb05b44ce18574076141b5c3d83235e1904d3f952182ac99ddc45762c"
+KUBECONFORM="${KUBECONFORM:-docker run --rm -i $KUBECONFORM_IMAGE}"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+failed=0
+pass() { printf 'ok    %s\n' "$1"; }
+bad() { printf 'FAIL  %s\n' "$1" >&2; failed=1; }
+
+# dev: the chart as checked out (no release.yaml). rel: what the release cut packages.
+cp -R "$chart_src" "$work/dev"
+cp -R "$chart_src" "$work/rel"
+cp "$here/release.yaml" "$work/rel/release.yaml"
+version="$(sed -n 's/^version: //p' "$here/release.yaml")"
+sed -i "s/^version: .*/version: $version/; s/^appVersion: .*/appVersion: \"$version\"/" "$work/rel/Chart.yaml"
+
+render() { # name chart args...
+  local name="$1" chart="$2"; shift 2
+  if "$HELM" template cheese "$chart" -n cheese --kube-version "$KUBE_VERSION" "$@" >"$work/$name.yaml" 2>"$work/$name.err"; then
+    pass "render $name"
+  else
+    bad "render $name: $(cat "$work/$name.err")"
+  fi
+}
+
+expect_fail() { # name message chart args...
+  local name="$1" message="$2" chart="$3"; shift 3
+  if "$HELM" template cheese "$chart" -n cheese --kube-version "$KUBE_VERSION" "$@" >/dev/null 2>"$work/x.err"; then
+    bad "guard $name: rendered, expected failure"
+  elif grep -qF -- "$message" "$work/x.err"; then
+    pass "guard $name"
+  else
+    bad "guard $name: failed for another reason: $(cat "$work/x.err")"
+  fi
+}
+
+minimal=(-f "$chart_src/values-minimal.yaml" -f "$here/site.yaml")
+
+if "$HELM" lint "$work/rel" "${minimal[@]}" >/dev/null; then pass "lint released"; else bad "lint released"; fi
+if "$HELM" lint "$work/dev" -f "$chart_src/values-quickstart.yaml" >/dev/null; then pass "lint quickstart"; else bad "lint quickstart"; fi
+
+render released-minimal "$work/rel" "${minimal[@]}"
+render released-upgrade "$work/rel" "${minimal[@]}" --is-upgrade
+render released-defaults "$work/rel" -f "$here/site.yaml" \
+  --set platform.licence.existingSecret=cheese-licence-v0 --set 'platformUi.ingress.hosts={cheese.test}'
+render released-options "$work/rel" "${minimal[@]}" \
+  --set platform.cache.type=pvc --set platform.ingress.enabled=true --set 'platform.ingress.hosts={api.cheese.test}' \
+  --set data.stateClaim=cheese-state --set licensingAgent.rbac.scope=cluster \
+  --set platform.strategy=Recreate --set releaseSync.roleArn= --set releaseSync.endpointUrl=https://s3.mirror.test
+render quickstart "$work/dev" -f "$chart_src/values-quickstart.yaml"
+render released-prefix "$work/rel" "${minimal[@]}" --set releaseSync.prefix=/mirror/v2/
+# The README's site-values example (Install, 2. Your values), placeholders filled in.
+agent_digest="sha256:$(printf 'a%.0s' $(seq 64))"
+awk '/^# my-site.yaml$/{f=1} f&&/^```$/{exit} f' "$here/../README.md" \
+  | sed -E "s/<bucket from your onboarding pack>/example-bucket/; s/sha256:<agent digest[^>]*>/$agent_digest/" >"$work/readme-site-values.yaml"
+render readme-site "$work/rel" -f "$chart_src/values-minimal.yaml" -f "$work/readme-site-values.yaml"
+if grep -q "dmch-licensing-agent@$agent_digest" "$work/readme-site.yaml" && grep -q 'ingressClassName: nginx' "$work/readme-site.yaml"; then
+  pass "readme site values applied"; else bad "readme site values applied"; fi
+
+for name in released-minimal released-upgrade released-defaults released-options quickstart readme-site; do
+  if $KUBECONFORM -strict -summary -kubernetes-version "$KUBE_VERSION" <"$work/$name.yaml" >"$work/kc.out" 2>&1; then
+    pass "kubeconform $name"
+  else
+    bad "kubeconform $name: $(cat "$work/kc.out")"
+  fi
+done
+
+# Released renders pull the backend and UI by digest only.
+for name in released-minimal released-defaults released-options; do
+  refs="$(grep -E '^\s+image: ' "$work/$name.yaml" | grep -E 'dmc-platform-backend|cheese-search-ui' | sort -u)"
+  if [ -n "$refs" ] && ! grep -vqE '@sha256:[0-9a-f]{64}"?$' <<<"$refs"; then pass "digests $name"; else bad "digests $name: $refs"; fi
+done
+# Library order is the release's, not alphabetical.
+want='{\"vast-2026-h2\":\"/data/releases/vast-2026-h2/2026-h2.3/manifest.json\",\"mcule-aa-in-stock\":\"/data/releases/mcule-aa-in-stock/2026-08-01.2/manifest.json\",\"d2b-spacem1\":\"/data/releases/d2b-spacem1/2026-10-21.1/manifest.json\"}'
+if grep -qF "\"$want\"" "$work/released-minimal.yaml"; then pass "library order"; else bad "library order"; fi
+if grep -q 'helm.sh/hook: pre-upgrade' "$work/released-upgrade.yaml"; then pass "sync is a pre-upgrade hook on upgrade"; else bad "upgrade hook"; fi
+if grep -q 'helm.sh/hook' "$work/released-minimal.yaml"; then bad "install sync must not be a hook"; else pass "sync is a plain Job on install"; fi
+# Sync keys: releases/… and models/cheese/… at the bucket root by default; under a prefix when set.
+sync_keys() { grep -oE '^\s+- "[^"|]*\|[^"|]*\|[0-9a-f]{64}"$' "$work/$1.yaml" | sed -E 's/^\s+- "//; s/\|.*//'; }
+lib_key="releases/vast-2026-h2/2026-h2.3"
+model_key="models/cheese/2026-08-25.1"
+keys="$(sync_keys released-minimal)"
+if [ "$(wc -l <<<"$keys")" = 4 ] && grep -qx "$lib_key" <<<"$keys" && grep -qx "$model_key" <<<"$keys" \
+  && ! grep -qE '^/|//' <<<"$keys"; then pass "sync keys at bucket root"; else bad "sync keys at bucket root: $keys"; fi
+keys="$(sync_keys released-prefix)"
+if grep -qx "mirror/v2/$lib_key" <<<"$keys" && grep -qx "mirror/v2/$model_key" <<<"$keys" \
+  && ! grep -qE '^/|//' <<<"$keys"; then pass "sync keys under prefix"; else bad "sync keys under prefix: $keys"; fi
+if grep -A3 'resources:' "$work/released-defaults.yaml" | grep -q 'memory: 32Gi'; then pass "platform memory default 32Gi"; else bad "platform memory default"; fi
+
+# Guards.
+expect_fail no-image "no image" "$work/dev" -f "$chart_src/values-quickstart.yaml" --set platform.image.tag=
+expect_fail cache-pvc-rolling "needs platform.strategy=Recreate" "$work/rel" "${minimal[@]}" \
+  --set platform.cache.type=pvc --set platform.strategy=RollingUpdate
+expect_fail classic-key "CHEESE Classic setting" "$work/rel" "${minimal[@]}" --set database.enabled=true
+expect_fail image-tag-channel "onprem.imageTag is gone" "$work/rel" "${minimal[@]}" --set onprem.imageTag=latest
+expect_fail fingerprint-override "fingerprintOverride is gone" "$work/rel" "${minimal[@]}" --set licensingAgent.fingerprintOverride=x
+expect_fail release-and-values "carries release.yaml" "$work/rel" "${minimal[@]}" -f "$chart_src/values-quickstart.yaml"
+expect_fail unknown-library "no such library" "$work/rel" "${minimal[@]}" --set platform.libraries.nope.enabled=true
+expect_fail no-library "no library selected" "$work/rel" -f "$chart_src/values-minimal.yaml" \
+  --set data.existingClaim=x --set releaseSync.bucket=example-bucket --set platform.libraries.mcule-aa-in-stock.enabled=false
+expect_fail memory "must equal the memory limit" "$work/rel" "${minimal[@]}" --set platform.resources.limits.memory=30Gi
+expect_fail no-licence "platform needs a licence" "$work/rel" -f "$here/site.yaml" --set 'platformUi.ingress.hosts={cheese.test}'
+expect_fail wrong-data-key "is not data-signing key" "$work/rel" "${minimal[@]}" \
+  --set platform.releasePublicKeyB64=MCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+expect_fail licence-at-root "is at the volume root" "$work/rel" "${minimal[@]}" --set licensingAgent.licenseFile=lic.json
+expect_fail partner-token "partner token" "$work/rel" "${minimal[@]}" \
+  --set licensingAgent.secret.existingSecret= --set licensingAgent.secret.licenseKey=DMCH-PP-x
+expect_fail ui-ingress-hosts "needs platformUi.ingress.hosts" "$work/rel" -f "$here/site.yaml" \
+  --set platform.licence.existingSecret=x
+expect_fail reserved-env "release contract" "$work/rel" "${minimal[@]}" \
+  --set 'platform.extraEnv[0].name=MODEL_ROOT' --set 'platform.extraEnv[0].value=/x'
+expect_fail sync-no-bucket "releaseSync.bucket" "$work/rel" -f "$chart_src/values-minimal.yaml" --set data.existingClaim=x
+expect_fail sync-endpoint "releaseSync.endpointUrl" "$work/rel" "${minimal[@]}" --set 'releaseSync.endpointUrl=x;y'
+expect_fail hostpath-rwx "on a hostPath PV" "$work/dev" -f "$chart_src/values-quickstart.yaml" \
+  --set deployment.storage.accessMode=ReadWriteMany
+expect_fail kube-version "kubeVersion" "$work/rel" "${minimal[@]}" --kube-version 1.27.9
+
+cp -R "$work/rel" "$work/rel-v"
+sed -i 's/^version: .*/version: 2026.12.1/' "$work/rel-v/Chart.yaml"
+expect_fail version-mismatch "they must be equal" "$work/rel-v" "${minimal[@]}"
+cp -R "$work/rel" "$work/rel-f"
+sed -i 's#^format: .*#format: onprem-release/2#' "$work/rel-f/release.yaml"
+expect_fail release-format "is not supported by this chart" "$work/rel-f" "${minimal[@]}"
+
+if [ "$failed" != 0 ]; then echo "chart checks FAILED" >&2; exit 1; fi
+echo "all chart checks passed"

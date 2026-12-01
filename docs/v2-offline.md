@@ -13,6 +13,10 @@ unchanged; V2 lives under `cheese v2 ...`.
 | Direct V2 backend | `http://127.0.0.1:18781/` (`/health/live`, `/health/ready`, `/api/v2/docs`) |
 | Host requirements | Linux x86-64, bash, coreutils, Docker Engine with the compose v2 plugin; CPU, memory and disk in [v2-system-requirements.md](v2-system-requirements.md) |
 
+On Kubernetes, the same images and releases install with the Helm chart
+([k8s/README.md](../k8s/README.md)); a bundle's payload can fill the chart's data
+volume without network access ([k8s/docs/pvc-data-runbook.md](../k8s/docs/pvc-data-runbook.md)).
+
 ---
 
 ## 1. Build the bundle (connected build host)
