@@ -60,6 +60,7 @@ render released-options "$work/rel" "${minimal[@]}" \
   --set data.stateClaim=cheese-state --set licensingAgent.rbac.scope=cluster \
   --set platform.strategy=Recreate --set releaseSync.roleArn= --set releaseSync.endpointUrl=https://s3.mirror.test
 render quickstart "$work/dev" -f "$chart_src/values-quickstart.yaml"
+render released-prefix "$work/rel" "${minimal[@]}" --set releaseSync.prefix=/mirror/v2/
 
 for name in released-minimal released-upgrade released-defaults released-options quickstart; do
   if $KUBECONFORM -strict -summary -kubernetes-version "$KUBE_VERSION" <"$work/$name.yaml" >"$work/kc.out" 2>&1; then
@@ -79,6 +80,17 @@ want='{\"vast-2026-h2\":\"/data/releases/vast-2026-h2/2026-h2.3/manifest.json\",
 if grep -qF "\"$want\"" "$work/released-minimal.yaml"; then pass "library order"; else bad "library order"; fi
 if grep -q 'helm.sh/hook: pre-upgrade' "$work/released-upgrade.yaml"; then pass "sync is a pre-upgrade hook on upgrade"; else bad "upgrade hook"; fi
 if grep -q 'helm.sh/hook' "$work/released-minimal.yaml"; then bad "install sync must not be a hook"; else pass "sync is a plain Job on install"; fi
+# Sync keys: releases/… and models/cheese/… at the bucket root by default; under a prefix when set.
+sync_keys() { grep -oE '^\s+- "[^"|]*\|[^"|]*\|[0-9a-f]{64}"$' "$work/$1.yaml" | sed -E 's/^\s+- "//; s/\|.*//'; }
+lib_key="releases/vast-2026-h2/2026-h2.3"
+model_key="models/cheese/2026-08-25.1"
+keys="$(sync_keys released-minimal)"
+if [ "$(wc -l <<<"$keys")" = 4 ] && grep -qx "$lib_key" <<<"$keys" && grep -qx "$model_key" <<<"$keys" \
+  && ! grep -qE '^/|//' <<<"$keys"; then pass "sync keys at bucket root"; else bad "sync keys at bucket root: $keys"; fi
+keys="$(sync_keys released-prefix)"
+if grep -qx "mirror/v2/$lib_key" <<<"$keys" && grep -qx "mirror/v2/$model_key" <<<"$keys" \
+  && ! grep -qE '^/|//' <<<"$keys"; then pass "sync keys under prefix"; else bad "sync keys under prefix: $keys"; fi
+if grep -A3 'resources:' "$work/released-defaults.yaml" | grep -q 'memory: 32Gi'; then pass "platform memory default 32Gi"; else bad "platform memory default"; fi
 
 # Guards.
 expect_fail no-image "no image" "$work/dev" -f "$chart_src/values-quickstart.yaml" --set platform.image.tag=

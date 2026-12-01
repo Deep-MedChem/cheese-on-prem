@@ -23,7 +23,8 @@ can download what you are already licensed for.
 ## What you provide
 
 - A volume for the libraries: the current and the previous release (rollback).
-- A node with the memory from the release notes for the libraries you enable.
+- A node with the memory from the release notes for the libraries you enable
+  (full set: ≥ 48 GiB RAM; [sizing](../../docs/v2-system-requirements.md)).
 - Outbound HTTPS to AWS `us-east-1` (ECR, S3, STS) and to the licensing service.
   Nothing inbound except your ingress.
 

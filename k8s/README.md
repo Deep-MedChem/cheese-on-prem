@@ -28,7 +28,10 @@ the search libraries onto your storage.
 
 Requirements: Kubernetes ≥ 1.28, Helm 3 or 4, one `ReadWriteOnce` volume (RWX to
 spread pods across nodes), an ingress controller, and memory for the libraries
-you enable (the release notes give the measured peak; the default is 26 GiB).
+you enable (the release notes give the measured peak). The default, 32 GiB, fits
+the full library set; schedule it on a node with ≥ 48 GiB RAM, because a node's
+allocatable memory is less than its RAM. Sizing:
+[docs/v2-system-requirements.md](../docs/v2-system-requirements.md).
 
 ## Install
 
@@ -72,10 +75,10 @@ kubectl -n cheese create secret generic dmch-license-key --from-literal=licenseK
 ```
 
 ⚠️ **An ECR pull token expires after 12 hours.** The Secret works today and
-fails at the next pod reschedule with an `ImagePullBackOff`. On EKS, give the
-node role ECR pull rights and set `onprem.pullSecret: ""`. Elsewhere, refresh the
-Secret on a schedule (a CronJob, or External Secrets), or mirror the images into
-your registry (`onprem.registry`).
+fails at the next pod reschedule with an `ImagePullBackOff`. Keep the Secret and
+refresh it on a schedule (a CronJob, or External Secrets), or mirror the images
+into your registry (`onprem.registry`). This applies on EKS too: your node role
+cannot pull from DeepMedChem's registry, only the pull role can.
 
 ### 2. Your values
 
@@ -91,8 +94,8 @@ platform:
     mcule-aa-in-stock: { enabled: true }
     vast-2026-h2: { enabled: true }
   resources:                             # the release notes' peak for your libraries
-    requests: { cpu: "4", memory: 26Gi }
-    limits:   { memory: 26Gi }
+    requests: { cpu: "4", memory: 32Gi }
+    limits:   { memory: 32Gi }
 platformUi:
   ingress:
     hosts: [cheese.example.com]
@@ -162,13 +165,13 @@ Adding a library is the same: enable it and `helm upgrade`. Only that library is
 | Topic | Setting |
 |---|---|
 | Storage | `data.existingClaim` (yours) or `deployment.storage` (chart-provisioned, kept on `helm uninstall`). `data.stateClaim` puts the licence state on a separate claim. Layout and air-gapped seeding: [docs/pvc-data-runbook.md](docs/pvc-data-runbook.md) |
-| Library source | `releaseSync.bucket`, `.prefix`, `.region`; `.endpointUrl` for an S3-compatible mirror (then `.roleArn: ""` and the mirror's key in the Secret). `releaseSync.enabled: false` if you fill the volume yourself |
+| Library source | `releaseSync.bucket` (required, from DeepMedChem), `.region`; the Job reads `releases/<db>/<release>/` and `models/<id>/<release>/` in place from the bucket root (`.prefix` if a mirror nests them). `.endpointUrl` for an S3-compatible mirror (then `.roleArn: ""` and the mirror's key in the Secret). `releaseSync.enabled: false` if you fill the volume yourself |
 | Licence | v1 agent or a v0 file: [docs/licensing-agent.md](docs/licensing-agent.md) |
 | Images | `onprem.registry` (a mirror), `onprem.pullSecret`; per component `image.digest` (support override). `image.tag` only for an unreleased chart |
 | Network | `networkPolicy.ingressFrom` = your ingress controller (default: namespace `ingress-nginx`; ALB in IP mode: an `ipBlock` with the VPC CIDR). `networkPolicy.enabled: false` to manage policies yourself |
 | API for the Python SDK | `platform.ingress` (off). The API is keyless: publish it only behind your own authentication (ALB OIDC, nginx `auth-url`, IP allow-list) |
 | SSO for the UI | your ingress controller's authentication annotations on `platformUi.ingress.annotations` |
-| Memory | `platform.resources`: memory request must equal the limit (the render enforces it), so the API is the last pod evicted |
+| Memory | `platform.resources`: memory request must equal the limit (the render enforces it), so the API is the last pod evicted. Default 32Gi (full set, node ≥ 48 GiB) |
 | Warm cache | `platform.cache.type: pvc` keeps the model snapshot and indexes across restarts; requires `strategy: Recreate` |
 | Replicas | the API runs one replica |
 | Pod Security | Everything fits `baseline`. `restricted` fits except the root init containers that hand a folder to the service user (release sync, licence agent, cache PVC). Disable them (`releaseSync.prepareDataDir`, `licensingAgent.prepareDataDir.enabled`) if you prepare the folders yourself |

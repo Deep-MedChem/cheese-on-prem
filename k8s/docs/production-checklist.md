@@ -19,16 +19,18 @@ move it somewhere real. Work top to bottom.
 ## <kbd>2</kbd> Memory and nodes
 
 - [ ] A node with the memory from the release notes for your libraries; set
-      `platform.resources` (request = limit).
+      `platform.resources` (request = limit). The default 32Gi (full set)
+      needs a node with ≥ 48 GiB RAM: allocatable is less than RAM
+      ([sizing](../../docs/v2-system-requirements.md)).
 - [ ] `RollingUpdate` (no downtime on upgrades) needs memory for two API pods on
       one node. Otherwise keep `Recreate` and plan upgrades for a quiet hour.
 - [ ] Optional: `platform.cache.type: pvc` shortens restarts (indexes kept).
 
 ## <kbd>3</kbd> Image pulls: the 12-hour trap
 
-- [ ] **On EKS:** node role with ECR pull rights, `onprem.pullSecret: ""`.
-- [ ] **Elsewhere:** refresh `cheese-ecr-pull` on a schedule, or mirror the images
-      into your registry (`onprem.registry`).
+- [ ] Refresh `cheese-ecr-pull` on a schedule (a CronJob), or mirror the images
+      into your registry (`onprem.registry`). EKS too: your node role cannot
+      pull from DeepMedChem's registry.
 - [ ] Nodes (not your laptop) reach `us-east-1` over HTTPS.
 
 ## <kbd>4</kbd> Licence: a new one

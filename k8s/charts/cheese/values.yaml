@@ -83,10 +83,11 @@ platform:
   strategy: Recreate                       # Recreate | RollingUpdate
 
   # Memory request must equal the limit. Size it from the release notes'
-  # measured peak for the libraries you enable.
+  # measured peak for the libraries you enable. 32Gi fits the full set and
+  # needs a node with >= 48 GiB RAM: docs/v2-system-requirements.md.
   resources:
-    requests: { cpu: "2", memory: 26Gi }
-    limits:   { memory: 26Gi }
+    requests: { cpu: "2", memory: 32Gi }
+    limits:   { memory: 32Gi }
 
   # Model snapshot and structure indexes. Lost with emptyDir on every restart
   # (rebuilt during warm-up); a PVC keeps them and requires strategy Recreate.
@@ -220,8 +221,8 @@ platformUi:
 releaseSync:
   enabled: false
 
-  bucket: ""                               # from DeepMedChem with your key
-  prefix: databases/cheese/v2              # <prefix>/releases/<db>/<release>/, <prefix>/models/<id>/<release>/
+  bucket: ""                               # required; from DeepMedChem with your key
+  prefix: ""                               # reads <prefix>/releases/<db>/<release>/, <prefix>/models/<id>/<release>/; "" = bucket root
   region: us-east-1
   endpointUrl: ""                          # S3-compatible mirror; "" → AWS
   roleArn: arn:aws:iam::815935788477:role/cheese-onprem-pull   # "" → use the key directly

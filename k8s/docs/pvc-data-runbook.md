@@ -45,11 +45,12 @@ both hashes if one does not. `kubectl -n cheese logs deploy/cheese-platform -c w
 
 ## Fill it from S3 (the default)
 
-`releaseSync.enabled: true` fetches from
-`s3://<releaseSync.bucket>/<releaseSync.prefix>/releases/<db>/<rel>/` and
-`.../models/<id>/<release_id>/`, with the key in `cheese-aws-credentials`
-assuming `releaseSync.roleArn`. An S3-compatible mirror works with
-`releaseSync.endpointUrl` and `roleArn: ""`.
+`releaseSync.enabled: true` reads the release in place from
+`s3://<releaseSync.bucket>/releases/<db>/<rel>/` and
+`s3://<releaseSync.bucket>/models/<id>/<release_id>/`, with the key in
+`cheese-aws-credentials` assuming `releaseSync.roleArn`. An S3-compatible mirror
+works with `releaseSync.endpointUrl` and `roleArn: ""`; set `releaseSync.prefix`
+if it nests that layout under a folder.
 
 ```bash
 kubectl -n cheese logs job/cheese-release-sync-install   # first install
