@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import csv
 import gzip
+import fcntl
 import hashlib
 import itertools
 import json
@@ -103,6 +104,22 @@ def export(args, s3):
     source = json.loads((media / "source.json").read_text())
     root = args.output.resolve()
     root.mkdir(exist_ok=True, parents=True)
+    # Serialize every export on this volume, including different release kits.
+    # A legitimate resume can overwrite its own partial or damaged files only.
+    with (root / ".cheese-export.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        marker = root / ".cheese-export-digest"
+        if marker.is_file():
+            if marker.read_text().strip() != digest:
+                raise ValueError("this volume belongs to a different source kit")
+        elif any(path.name != ".cheese-export.lock" for path in root.iterdir()):
+            raise ValueError("use a new empty directory for a site index export")
+        else:
+            marker.write_text(digest + "\n")
+        export_objects(s3, media, root, source, digest, args.jobs)
+
+
+def export_objects(s3, media, root, source, digest, jobs):
     allowed = {r["folder"] for r in source["libraries"]}
     # Keep restart metadata outside the indexed folders and bind it to this kit.
     state = sqlite3.connect(root / f".export-{digest}.sqlite")
@@ -138,9 +155,9 @@ def export(args, s3):
                     temp.unlink(missing_ok=True)
         return key, algorithm.hexdigest()
     receipt = root / f"indexes-{digest}.sha256"
-    with gzip.open(media / "indexes.s3.tsv.gz", "rt") as file, receipt.with_suffix(".partial").open("w") as out, ThreadPoolExecutor(max_workers=args.jobs) as executor:
+    with gzip.open(media / "indexes.s3.tsv.gz", "rt") as file, receipt.with_suffix(".partial").open("w") as out, ThreadPoolExecutor(max_workers=jobs) as executor:
         rows = csv.reader(file, delimiter="\t", quoting=csv.QUOTE_NONE)
-        for batch in iter(lambda: list(itertools.islice(rows, args.jobs * 4)), []):
+        for batch in iter(lambda: list(itertools.islice(rows, jobs * 4)), []):
             pending = []
             for row in batch:
                 key = row[0]
