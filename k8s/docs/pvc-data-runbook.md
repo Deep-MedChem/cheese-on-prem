@@ -1,237 +1,78 @@
-# Runbook — PVC data layout
+# The data volume
 
-> **⚠️ Updated (chart v0.3.0).** The PV + PVC are now created by the chart
-> (`templates/data-pvc.yaml` / `data-pv-local.yaml`, driven by `deployment.target`
-> + `deployment.storage`) — you no longer `kubectl apply` them from `manifests/base`.
-> The `/data` layout and kind staging commands below are unchanged. The new
-> `file-server` role also serves `/data/<jobs_data_path>` over HTTP.
-
-The five data-plane pods (`cheese-database-{app,jobs-db,jobs-exec,download-exec}`
-and `cheese-synthongpt`) all mount one shared `cheese-data-pvc` at `/data`.
-**The data on this volume is loaded out-of-band, not by Helm.** This runbook is
-the authoritative description of what the charts expect to find there.
-
-## Layout at a glance
+## Layout
 
 ```
-/data/
-├── cheese_license_file.json                  # licence file — WRITTEN BY THE AGENT, not staged
-├── jobs/                                     # cheese-database — auto-created by jobs/exec roles
-│   └── ...                                   #   (empty at install time)
-├── <db_name>/                                # cheese-database — one per .Values.databases entry
-│   └── ...                                   #   (per-database files; format set by index_type)
-└── synthongpt_data/                          # cheese-synthongpt — SYNTHONGPT_DATA_ROOT
-    ├── outputs/multidb/fixed/best.pt
-    ├── data/
-    │   ├── indexes/multidb/multidb_synthon_morgan2048.pt
-    │   ├── molecules/multidb/reactions.txt
-    │   └── models/chemeleon_mp.pt            # optional (only if checkpoint uses Chemeleon)
-    └── ...
+<data claim>/
+  releases/<database_id>/<release_id>/   manifest.json, manifest.sig, library files (immutable)
+  releases/<database_id>/.partial.<release_id>/   an interrupted download; resumed by the next sync
+  models/<model manifest sha256>/        manifest.json + model files (immutable)
+<state claim, or the data claim>/
+  licensing/cheese_license_file.json     written by the licence agent
+  .dmch-licensing-agent.json             agent state (activation id)
 ```
 
-The exact subpaths under `<db_name>/` and `synthongpt_data/` come from upstream
-data drops; this runbook covers the boundary the charts assume.
+The same layout as the Docker Compose offline install (`<prefix>/data/`).
 
-## 1. Bootstrap (one-time)
+- A folder is either complete or absent: the sync downloads into `.partial.*` and
+  renames it after checking `manifest.json` against the release's sha256.
+- The API verifies every signature and file hash again when it loads.
+- Nothing deletes a release folder. Keep the previous release for `helm rollback`;
+  remove older ones by hand.
+- Files must be readable by uid 10001 (the sync writes them as 10001, mode 0644).
 
-The kind PV uses `hostPath: /data` (see
-`manifests/base/persistent-volume.local-example.yaml`) — same path the
-production VMs use, so the application's view of `/data` is identical across
-kind / dev / prod.
+## Size
 
-> **Kind gotcha.** With kind on Linux, the cluster "node" is itself a Docker
-> container (`kind-control-plane`). hostPath resolves *inside* that container,
-> not on your laptop, so creating `/data` on the host does nothing for the
-> pods. Use `docker exec kind-control-plane …` and `docker cp … kind-control-plane:/data/…`.
-> On a real on-prem node (no kind layer), drop the `docker exec` prefix and
-> work on `/data` directly.
+The current release's libraries + model, plus the previous release's for
+rollback. Sizes are in the release notes; from tens of MB (in-stock catalogues)
+to hundreds of GB (large synthon spaces).
+
+## Fill it without network access (air-gapped)
+
+Copy the folders from a CHEESE offline bundle (`docs/v2-offline.md`) onto the
+volume and set `releaseSync.enabled: false`:
 
 ```bash
-# Create /data on the kind node (one-time):
-docker exec kind-control-plane sh -c \
-  'mkdir -p /data && chown 2112:0 /data && chmod 0775 /data'
-
-# Apply the namespace, PV, and PVC manifests (run from inside cheese-k8s/):
-kubectl apply -f manifests/base/namespace.yaml
-kubectl apply -f manifests/base/persistent-volume.local-example.yaml
-kubectl apply -f manifests/base/persistent-volume-claim.yaml
-
-# Verify:
-kubectl -n cheese get pvc cheese-data-pvc       # STATUS should be Bound
+# from the bundle directory, after its trust check (docs/v2-offline.md §2)
+#   payload/releases/<db>/<rel>/   -> <volume>/releases/<db>/<rel>/
+#   payload/models/                -> <volume>/models/<sha256 of payload/models/manifest.json>/
+sha256sum payload/models/manifest.json
 ```
 
-If the PVC stays `Pending`, the PV's `storageClassName` and the PVC's must
-match (`cheese-local-manual` in the example), and the host path must exist.
+The platform pod's `wait-for-data` init container waits until every manifest the
+release names is present and matches its sha256, and fails with the path and
+both hashes if one does not. `kubectl -n cheese logs deploy/cheese-platform -c wait-for-data`.
 
-## 2. cheese-database — required files
+## Fill it from S3 (the default)
 
-### Licence file
-
-> **You do not stage this on Kubernetes.** The v1 licence agent writes it here
-> and renews it daily — see [licensing-agent.md](licensing-agent.md). The rest of
-> this section describes the file for reference, and applies to the single-host
-> v0 flow.
-
-```
-/data/license.yaml
-```
-
-The filename is set by `database.secret.cheeseLicenseFile` in
-`charts/cheese/values.yaml` (default `cheese_license_file.json`). The container
-reads it at `/data/<filename>` per `CHEESE_LICENSE_FILE`.
-
-Skip this file if you set `secret.cheeseLicense` (inline license) in
-`values-secrets.yaml` instead.
-
-### Database files (one tree per `.Values.databases` entry)
-
-For every entry `<name>` under `database.databases` in
-`charts/cheese/values-onprem.yaml`:
-
-```yaml
-database:
-  databases:
-    enamine_real_diverse:
-      enabled: true
-      output_directory: "enamine_real_diverse"
-      index_type: "IVF"
-      delimiter: " "
-```
-
-…the chart's ConfigMap renders `OUTPUT_DIRECTORIES.enamine_real_diverse: "enamine_real_diverse"`,
-and the `cheese-database` code reads files from `/data/enamine_real_diverse/`.
-The actual files inside that directory are produced by the upstream
-`cheese-database` build pipeline; place them on the PVC before pods start.
-
-### Adding a new database (recurring task)
-
-This is the "established and relatively simple routine" the chart was designed
-for. Three steps:
+`releaseSync.enabled: true` reads the release in place from
+`s3://<releaseSync.bucket>/releases/<db>/<rel>/` and
+`s3://<releaseSync.bucket>/models/<id>/<release_id>/`, with the key in
+`cheese-aws-credentials` assuming `releaseSync.roleArn`. An S3-compatible mirror
+works with `releaseSync.endpointUrl` and `roleArn: ""`; set `releaseSync.prefix`
+if it nests that layout under a folder.
 
 ```bash
-# 1. Stage the data on the kind node (or, on prod, the host directly):
-docker cp /path/to/<db_name> kind-control-plane:/data/<db_name>
-docker exec kind-control-plane chown -R 2112:0 /data/<db_name>
-
-# 2. Add the entry to charts/cheese/values-onprem.yaml:
-#    database:
-#      databases:
-#        <db_name>:
-#          enabled: true
-#          output_directory: "<db_name>"
-#          index_type: "Flat"     # or IVF, HNSW, …
-#          delimiter: ","
-
-# 3. helm upgrade — the ConfigMap re-renders, pods restart and pick it up:
-helm upgrade cheese charts/cheese -n cheese \
-  -f charts/cheese/values-onprem.yaml \
-  -f charts/cheese/values-secrets.yaml
+kubectl -n cheese logs job/cheese-release-sync-install   # first install
+kubectl -n cheese logs job/cheese-release-sync           # each upgrade
+# present  /data/releases/mcule-aa-in-stock/2026-08-01.2
+# fetch    s3://…/releases/vast-2026-h2/2026-h2.3/ -> /data/releases/vast-2026-h2/2026-h2.3
+# ok       /data/releases/vast-2026-h2/2026-h2.3
 ```
 
-To remove a database, set `enabled: false` (keeps the data on disk) or delete
-the entry entirely (also drop the on-disk directory if you want the space back).
+An `ERROR: … holds manifest sha256 X, the release says Y` means a folder with the
+same release id but different content is already on the volume. Release ids are
+immutable; find out where that folder came from before you delete it.
 
-### `jobs/` directory
+## Ownership
 
-`cheese-database-jobs-exec` and `-download-exec` create files under
-`/data/jobs/` at runtime (`JOBS_DATA_PATH=jobs` in values). No manual setup
-needed; the directory is created on first use. If you want a different
-location, change `env.jobs_data_path` and the workers will use that instead.
+Volume roots are usually owned by root. Root init containers (release sync,
+licence agent) create `releases/`, `models/`, each library folder and
+`licensing/`, and hand them to the service user, non-recursively. They never chown
+recursively. Identity-enforcing volumes (EFS access points) refuse the change;
+it is logged and skipped.
 
-## 3. cheese-synthongpt — required files
+## kind
 
-The `synthongpt_data/` subtree is rooted at `SYNTHONGPT_DATA_ROOT`, which the
-chart computes as `<data.mountPath>/<dataRootSubdir>` (default
-`/data/synthongpt_data`).
-
-### Required (the API exits at startup if any are missing)
-
-| Path under `/data/synthongpt_data/`                                   | CLI flag default     |
-|-----------------------------------------------------------------------|----------------------|
-| `outputs/multidb/fixed/best.pt`                                       | `--checkpoint`       |
-| `data/indexes/multidb/multidb_synthon_morgan2048.pt`                  | `--synthon-index`    |
-| `data/molecules/multidb/reactions.txt`                                | `--reactions`        |
-
-### Optional (loaded lazily; missing = feature off)
-
-| Path                                                                  | CLI flag                  |
-|-----------------------------------------------------------------------|---------------------------|
-| `data/models/chemeleon_mp.pt`                                         | `--chemeleon`             |
-| `data/indexes/multidb/multidb_synthon_stripped_cache.pt`              | `--stripped-synthon-cache`|
-| `synthon_bench_search/data/outside_queries.smi`                       | `--random-smiles-file`    |
-
-To point at non-default paths, add `synthongpt.runtime.extraArgs` in
-`charts/cheese/values-onprem.yaml`:
-
-```yaml
-synthongpt:
-  runtime:
-    extraArgs:
-      - "--checkpoint"
-      - "/data/synthongpt_data/outputs/custom/best.pt"
-```
-
-### Staging the data
-
-```bash
-# kind: copy into the node container.
-docker cp /path/to/synthongpt_data  kind-control-plane:/data/synthongpt_data
-docker exec kind-control-plane chown -R 2112:0 /data/synthongpt_data
-
-# prod: drop the docker prefix and operate on /data on the host directly.
-```
-
-## 4. Permissions cheat-sheet
-
-All chart pods run as UID `2112`, group `0`, with all Linux capabilities
-dropped. Files on the PVC must be readable by that identity:
-
-```bash
-# Quick fix when something is unreadable (kind):
-docker exec kind-control-plane chown -R 2112:0 /data
-docker exec kind-control-plane chmod -R u+rwX,g+rwX,o+rX /data
-# On prod (no kind layer), run those chown/chmod on the host directly.
-```
-
-Datasets only need read; write access is required for `/data/jobs/` (workers)
-and any path the licensing path writes to.
-
-## 5. Verification
-
-After helm install, sanity-check from inside the cluster:
-
-```bash
-# License file landed where cheese-database expects it:
-kubectl -n cheese exec deploy/cheese-database-app -- \
-  ls -l /data/cheese_license_file.json
-
-# A configured database is visible under /data:
-kubectl -n cheese exec deploy/cheese-database-app -- \
-  ls /data/enamine_real_diverse
-
-# SynthonGPT can see the checkpoint:
-kubectl -n cheese exec deploy/cheese-synthongpt -- \
-  ls /data/synthongpt_data/outputs/multidb/fixed/best.pt
-
-# /health endpoints respond:
-kubectl -n cheese exec deploy/cheese-orchestrator -- \
-  curl -sf http://cheese-database-app:8001/health
-kubectl -n cheese exec deploy/cheese-orchestrator -- \
-  curl -sf http://cheese-synthongpt:8000/health
-```
-
-A 404 from `/health` on `cheese-synthongpt` means the API is still booting
-(the checkpoint load is the slow part); check the pod's logs.
-
-## 6. Where to look in the code
-
-The paths above are not arbitrary — they're hard-coded in:
-
-- `cheese-database/cheese_database/cheese_core.py` — `/data/{CONFIG_FILE}`
-- `cheese-database/cheese_database/cheese_license.py` — `/data/{CHEESE_LICENSE_FILE}`
-- `cheese-database/cheese_database/jobs_executor.py` — `/data/{JOBS_DATA_PATH}`
-- `synthongpt-prod/apps/api/synthon_api.py` — `SYNTHONGPT_DATA_ROOT` and
-  `parse_args()` defaults
-
-Changing the on-PVC layout means changing those code sites first; this runbook
-will follow.
+On kind, the chart's hostPath PV (`deployment.storage.hostPath`) is inside the
+node container. See [../local-dev/README.md](../local-dev/README.md).

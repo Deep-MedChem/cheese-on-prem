@@ -1,0 +1,10 @@
+# Test site values layered on values-minimal.yaml for the released renders.
+data:
+  existingClaim: cheese-data
+platform:
+  libraries:
+    mcule-aa-in-stock: { enabled: true }
+    d2b-spacem1: { enabled: true }
+    vast-2026-h2: { enabled: true }
+releaseSync:
+  bucket: example-bucket

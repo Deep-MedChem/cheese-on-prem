@@ -1,0 +1,3 @@
+{{- if and .Values.platformUi.enabled .Values.platformUi.ingress.enabled -}}
+{{ include "cheese.ingress" (list . .Values.platformUi.ingress "cheese-platform-ui" "platform-ui" .Values.platformUi.service.port "platformUi") }}
+{{- end }}

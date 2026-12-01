@@ -1,0 +1,90 @@
+# Renews the image pull Secret cheese-ecr-pull every 8 h (an ECR token lasts 12 h).
+# Reads the raw key from cheese-aws-credentials, assumes cheese-onprem-pull,
+# PATCHes the Secret's data through the Kubernetes API. Guide: ../../docs/image-pulls.md
+#
+# The Secret must exist (create it once, README step 1): the Role may only patch
+# that one Secret. Change namespace: cheese everywhere if you install elsewhere.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: ecr-refresh, namespace: cheese }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: ecr-refresh, namespace: cheese }
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [cheese-ecr-pull]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: ecr-refresh, namespace: cheese }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: ecr-refresh }
+subjects: [{ kind: ServiceAccount, name: ecr-refresh, namespace: cheese }]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: ecr-refresh, namespace: cheese }
+spec:
+  schedule: "17 */8 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      activeDeadlineSeconds: 600
+      template:
+        spec:
+          serviceAccountName: ecr-refresh
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: { type: RuntimeDefault }
+          volumes:
+            - name: work
+              emptyDir: { medium: Memory, sizeLimit: 16Mi }
+          containers:
+            - name: refresh
+              image: public.ecr.aws/aws-cli/aws-cli:2.32.0@sha256:4255e1b5d8f89b094e3a8afc785b302c62367612e090bc03cb978f734413c35f
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              volumeMounts: [{ name: work, mountPath: /work }]
+              env:
+                - { name: SECRET, value: cheese-ecr-pull }
+                - { name: REGISTRY, value: 815935788477.dkr.ecr.us-east-1.amazonaws.com }
+                - { name: ROLE_ARN, value: "arn:aws:iam::815935788477:role/cheese-onprem-pull" }
+                - { name: HOME, value: /work }
+                - { name: AWS_CONFIG_FILE, value: /work/config }
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom: { secretKeyRef: { name: cheese-aws-credentials, key: AWS_ACCESS_KEY_ID } }
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom: { secretKeyRef: { name: cheese-aws-credentials, key: AWS_SECRET_ACCESS_KEY } }
+                - name: AWS_SESSION_TOKEN
+                  valueFrom: { secretKeyRef: { name: cheese-aws-credentials, key: AWS_SESSION_TOKEN, optional: true } }
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  umask 077
+                  sa=/var/run/secrets/kubernetes.io/serviceaccount
+                  printf '[profile pull]\nrole_arn = %s\ncredential_source = Environment\nregion = us-east-1\n' "$ROLE_ARN" > /work/config
+                  token=$(aws ecr get-login-password --profile pull)
+                  auth=$(printf 'AWS:%s' "$token" | base64 -w0)
+                  cfg=$(printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$auth" | base64 -w0)
+                  now=$(date -u +%FT%TZ)
+                  printf '{"metadata":{"annotations":{"ecr-refresh/renewed-at":"%s"}},"data":{".dockerconfigjson":"%s"}}' "$now" "$cfg" > /work/patch.json
+                  printf 'Authorization: Bearer %s\n' "$(cat "$sa/token")" > /work/header
+                  curl -fsS -o /dev/null -X PATCH --cacert "$sa/ca.crt" -H @/work/header \
+                    -H 'Content-Type: application/merge-patch+json' --data-binary @/work/patch.json \
+                    "https://kubernetes.default.svc/api/v1/namespaces/$(cat "$sa/namespace")/secrets/$SECRET"
+                  echo "renewed $SECRET at $now"

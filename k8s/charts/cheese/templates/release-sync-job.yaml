@@ -1,0 +1,228 @@
+{{- $s := .Values.releaseSync -}}
+{{- if $s.enabled -}}
+{{- /*
+Fetches the selected libraries and the model onto the data claim. Install: a
+plain Job (the data claim does not exist before the release), platform's
+wait-for-data holds the backend. Upgrade: a pre-upgrade hook, so Helm changes
+nothing until the data is complete. Immutable folders: present ones are only
+checked, nothing is ever deleted.
+*/ -}}
+{{- $root := . -}}
+{{- $hook := .Release.IsUpgrade -}}
+{{- $mount := trimSuffix "/" .Values.data.mountPath -}}
+{{- $prefix := trimAll "/" ($s.prefix | default "") -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9.-]{1,62}$" ($s.bucket | default "")) }}{{ fail "releaseSync.bucket: set a valid S3 bucket name" }}{{ end -}}
+{{- if not (regexMatch "^[A-Za-z0-9._/-]*$" $prefix) }}{{ fail "releaseSync.prefix: letters, digits, . _ - / only" }}{{ end -}}
+{{- if and $s.endpointUrl (not (regexMatch "^https?://[A-Za-z0-9.:_/-]+$" $s.endpointUrl)) }}{{ fail "releaseSync.endpointUrl: expected http(s)://host[:port][/path]" }}{{ end -}}
+{{- if and $s.roleArn (not (regexMatch "^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$" $s.roleArn)) }}{{ fail "releaseSync.roleArn: not an IAM role ARN" }}{{ end -}}
+{{- $secretName := $s.secret.existingSecret | default "cheese-aws-credentials" -}}
+{{- $entries := list -}}
+{{- $dbs := list -}}
+{{- range (include "cheese.libraries" . | fromJsonArray) -}}
+{{- $src := printf "releases/%s/%s" .database_id .release_id -}}
+{{- $entries = append $entries (printf "%s|%s|%s" (ternary $src (printf "%s/%s" $prefix $src) (eq $prefix "")) $src .manifest_sha256) -}}
+{{- $dbs = append $dbs .database_id -}}
+{{- end -}}
+{{- $m := include "cheese.model" . | fromJson -}}
+{{- $msrc := printf "models/%s/%s" $m.id $m.release_id -}}
+{{- $entries = append $entries (printf "%s|models/%s|%s" (ternary $msrc (printf "%s/%s" $prefix $msrc) (eq $prefix "")) $m.manifest_sha256 $m.manifest_sha256) -}}
+{{- $aws := "aws" -}}
+{{- if $s.roleArn }}{{ $aws = "aws --profile onprem" }}{{ end -}}
+{{- if $s.endpointUrl }}{{ $aws = printf "%s --endpoint-url %s" $aws $s.endpointUrl }}{{ end -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-release-sync{{ if not $hook }}-install{{ end }}
+  labels:
+    {{- include "cheese.componentLabels" (list $root "release-sync") | nindent 4 }}
+  annotations:
+    {{- if $hook }}
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation
+    {{- end }}
+    {{- with $s.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  backoffLimit: {{ $s.backoffLimit }}
+  {{- if $s.activeDeadlineSeconds }}
+  activeDeadlineSeconds: {{ $s.activeDeadlineSeconds }}
+  {{- end }}
+  ttlSecondsAfterFinished: {{ $s.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "cheese.componentSelectorLabels" (list $root "release-sync") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with (include "cheese.imagePullSecrets" $root) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      {{- with $s.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $s.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "cheese.dataClaimName" $root }}
+        - name: tmp
+          emptyDir: {}
+      {{- if $s.prepareDataDir }}
+      # Root, non-recursive: hand releases/, models/ and each library folder to the sync user.
+      initContainers:
+        - name: prepare-data-dir
+          image: {{ printf "%s:%s" $s.image.repository $s.image.tag | quote }}
+          imagePullPolicy: {{ $s.image.pullPolicy }}
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL], add: [CHOWN, FOWNER, DAC_OVERRIDE] }
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              for d in "$@"; do
+                mkdir -p "$d"
+                chown {{ $s.runAsUser }}:{{ $s.runAsUser }} "$d" && chmod 0755 "$d" || echo "warn: cannot change ownership of $d (identity-enforcing volume?); continuing" >&2
+                ls -ld "$d"
+              done
+            - prepare
+            - {{ printf "%s/releases" $mount | quote }}
+            - {{ printf "%s/models" $mount | quote }}
+            {{- range $dbs }}
+            - {{ printf "%s/releases/%s" $mount . | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: {{ $mount | quote }}
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+      {{- end }}
+      containers:
+        - name: sync
+          image: {{ printf "%s:%s" $s.image.repository $s.image.tag | quote }}
+          imagePullPolicy: {{ $s.image.pullPolicy }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ $s.runAsUser }}
+            runAsGroup: {{ $s.runAsUser }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: {{ $s.secret.accessKeyIdKey }}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: {{ $s.secret.secretAccessKeyKey }}
+            - name: AWS_DEFAULT_REGION
+              value: {{ $s.region | quote }}
+            - name: AWS_EC2_METADATA_DISABLED
+              value: "true"
+            - name: AWS_CONFIG_FILE
+              value: /tmp/aws/config
+            - name: HOME
+              value: /tmp
+            - name: BUCKET
+              value: {{ $s.bucket | quote }}
+            - name: DATA
+              value: {{ $mount | quote }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              mkdir -p /tmp/aws
+              {
+                echo "[default]"
+                echo "s3 ="
+                echo "    max_concurrent_requests = {{ $s.maxConcurrentRequests }}"
+                {{- if $s.endpointUrl }}
+                echo "    addressing_style = path"
+                {{- end }}
+                {{- if $s.roleArn }}
+                # --profile is required: with keys in the environment, AWS_PROFILE alone never assumes the role.
+                echo "[profile onprem]"
+                echo "role_arn = {{ $s.roleArn }}"
+                echo "credential_source = Environment"
+                echo "role_session_name = cheese-release-sync"
+                echo "s3 ="
+                echo "    max_concurrent_requests = {{ $s.maxConcurrentRequests }}"
+                {{- if $s.endpointUrl }}
+                echo "    addressing_style = path"
+                {{- end }}
+                {{- end }}
+              } > /tmp/aws/config
+              {{- if $s.roleArn }}
+              id="$({{ $aws }} sts get-caller-identity --query Arn --output text)"
+              echo "identity: $id"
+              case "$id" in
+                *:assumed-role/*) ;;
+                *) echo "FATAL: the pull role was not assumed (got '$id')" >&2; exit 1 ;;
+              esac
+              {{- end }}
+              sha() { sha256sum "$1" | cut -d' ' -f1; }
+              rc=0
+              for entry in "$@"; do
+                src="${entry%%|*}"; rest="${entry#*|}"; dst="$DATA/${rest%%|*}"; want="${rest#*|}"
+                if [ -f "$dst/manifest.json" ]; then
+                  got="$(sha "$dst/manifest.json")"
+                  if [ "$got" = "$want" ]; then echo "present  $dst"; continue; fi
+                  echo "ERROR: $dst holds manifest sha256 $got, the release says $want; release folders are immutable" >&2
+                  rc=1; continue
+                fi
+                if [ -e "$dst" ]; then
+                  echo "ERROR: $dst exists without manifest.json (an unfinished copy?); move it away and run again" >&2
+                  rc=1; continue
+                fi
+                part="$(dirname "$dst")/.partial.$(basename "$dst")"
+                mkdir -p "$part"
+                echo "fetch    s3://$BUCKET/$src/ -> $dst"
+                if ! {{ $aws }} s3 sync "s3://$BUCKET/$src/" "$part/" {{ $s.syncArgs }}; then
+                  echo "ERROR: download of $src failed (kept $part; the next run continues)" >&2
+                  rc=1; continue
+                fi
+                if [ ! -f "$part/manifest.json" ]; then
+                  echo "ERROR: s3://$BUCKET/$src/ has no manifest.json" >&2; rc=1; continue
+                fi
+                got="$(sha "$part/manifest.json")"
+                if [ "$got" != "$want" ]; then
+                  rm -f "$part/manifest.json"
+                  echo "ERROR: $src manifest sha256 $got, the release says $want" >&2; rc=1; continue
+                fi
+                case "$dst" in
+                  "$DATA"/releases/*) [ -f "$part/manifest.sig" ] || { echo "ERROR: $src is not signed (no manifest.sig)" >&2; rc=1; continue; } ;;
+                esac
+                mv "$part" "$dst"
+                echo "ok       $dst"
+              done
+              exit $rc
+            - sync
+            {{- range $entries }}
+            - {{ . | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: {{ $mount | quote }}
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            {{- toYaml $s.resources | nindent 12 }}
+{{- end }}

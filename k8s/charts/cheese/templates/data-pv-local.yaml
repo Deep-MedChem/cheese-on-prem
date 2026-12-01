@@ -1,12 +1,8 @@
-{{- /*
-Local-only hostPath PersistentVolume backing the shared PVC on kind / bare-metal
-dev (deployment.target=local). Cloud targets (aws) use dynamic provisioning, so
-this is not rendered there. Replaces manifests/base/persistent-volume.local-example.yaml.
-
-On kind, hostPath resolves INSIDE the kind-control-plane container — stage data
-with `docker cp ... kind-control-plane:/data/...` (see k8s/docs/pvc-data-runbook.md).
-*/ -}}
+{{- /* hostPath PV for deployment.target=local (kind, single-node). On kind the path is inside the node container. */ -}}
 {{- if and (not .Values.data.existingClaim) (eq .Values.deployment.target "local") .Values.deployment.storage.createLocalPV -}}
+{{- if ne .Values.deployment.storage.accessMode "ReadWriteOnce" -}}
+{{- fail (printf "deployment.storage.accessMode=%s on a hostPath PV: each node would see its own folder. For multi-node use a shared volume via data.existingClaim." .Values.deployment.storage.accessMode) -}}
+{{- end -}}
 apiVersion: v1
 kind: PersistentVolume
 metadata:

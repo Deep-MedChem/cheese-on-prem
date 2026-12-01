@@ -1,28 +1,17 @@
 apiVersion: v2
 name: cheese
 description: |
-  Single Helm chart for the CHEESE on-prem stack. One `helm install` brings up
-  the whole thing; every component is toggled with a top-level `.enabled` key.
+  CHEESE on-prem on Kubernetes: the search API (platform), the search UI
+  (platformUi), the licence agent and the release sync.
 
-  Core:     cheese-database (search engine — app / jobs-db / jobs-exec /
-            download-exec / file-server roles off one image),
-            cheese-orchestrator (the API the UI calls),
-            cheese-search-ui (public frontend).
-  Optional: cheese-synthongpt, ketcher (self-hosted molecule editor),
-            electrostatics (inference server), alignment (conformer alignment),
-            supabase (in-cluster auth + per-user spaces), oauth2-proxy (SSO stub),
-            licensingAgent (v1 licensing: renews the licence file onto /data daily).
+  A released chart carries release.yaml (format onprem-release/1): image
+  digests, library releases and the model it was tested with. Sites choose
+  which libraries to serve, never their versions.
 
-  Environment is selected with `deployment.target` (local | aws); azure is
-  deprecated. Secrets support an `existingSecret` per component for external
-  secret management, with an inline fallback for self-contained installs.
-  Storage likewise: `data.existingClaim` mounts a volume you provisioned, else
-  the chart provisions one from `deployment.storage`.
-
-  Profiles: values-minimal.yaml (smallest real install), values-quickstart.yaml
-  (kind harness).
+  Profiles: values-minimal.yaml (real install), values-quickstart.yaml (kind).
 type: application
-version: 0.6.0
-appVersion: "0.0.1"
+# A released chart: version == appVersion == the release version in release.yaml.
+version: 1.0.0
+appVersion: "1.0.0"
 # "-0" admits vendor builds such as v1.30.4-eks-1a2b3c.
 kubeVersion: ">=1.28.0-0"

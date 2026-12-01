@@ -1,0 +1,83 @@
+{{- if .Values.platformUi.enabled -}}
+{{- $root := . -}}
+{{- $u := .Values.platformUi -}}
+{{- $reserved := list "PLATFORM_API_URL" "ONPREM_SEARCH_ONLY" "VITE_ONPREM_SEARCH_ONLY" "PORT" "HOST" -}}
+{{- range $u.extraEnv }}{{ if has .name $reserved }}{{ fail (printf "platformUi.extraEnv cannot set %s" .name) }}{{ end }}{{ end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cheese-platform-ui
+  labels:
+    {{- include "cheese.componentLabels" (list $root "platform-ui") | nindent 4 }}
+spec:
+  replicas: {{ $u.replicaCount }}
+  revisionHistoryLimit: {{ include "cheese.revisionHistoryLimit" (list $root $u) }}
+  selector:
+    matchLabels:
+      {{- include "cheese.componentSelectorLabels" (list $root "platform-ui") | nindent 6 }}
+  template:
+    metadata:
+      {{- with $u.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "cheese.componentSelectorLabels" (list $root "platform-ui") | nindent 8 }}
+    spec:
+      {{- with (include "cheese.imagePullSecrets" $root) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- toYaml $u.podSecurityContext | nindent 8 }}
+      containers:
+        - name: ui
+          image: {{ include "cheese.image" (list $root $u.image "cheese-search-ui") | quote }}
+          imagePullPolicy: {{ $u.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          env:
+            - name: PLATFORM_API_URL
+              value: {{ printf "http://cheese-platform:%v" $root.Values.platform.service.port | quote }}
+            - name: ONPREM_SEARCH_ONLY
+              value: "true"
+            - name: VITE_ONPREM_SEARCH_ONLY
+              value: "true"
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: "3000"
+            {{- with $u.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            {{- toYaml $u.readinessProbe | nindent 12 }}
+          livenessProbe:
+            {{- toYaml $u.livenessProbe | nindent 12 }}
+          securityContext:
+            {{- toYaml $u.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $u.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ $u.tmpSizeLimit }}
+      {{- with $u.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $u.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $u.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

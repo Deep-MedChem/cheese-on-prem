@@ -1,0 +1,115 @@
+{{- $np := .Values.networkPolicy -}}
+{{- if $np.enabled -}}
+{{- $root := . -}}
+# platform: reachable from the UI (and the ingress controller when its ingress is on); no egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cheese-platform
+  labels:
+    {{- include "cheese.componentLabels" (list $root "platform") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cheese.componentSelectorLabels" (list $root "platform") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - { port: http, protocol: TCP }
+      from:
+        - podSelector:
+            matchLabels:
+              {{- include "cheese.componentSelectorLabels" (list $root "platform-ui") | nindent 14 }}
+        {{- if .Values.platform.ingress.enabled }}
+        {{- toYaml $np.ingressFrom | nindent 8 }}
+        {{- end }}
+  egress: []
+{{- if .Values.platformUi.enabled }}
+---
+# platformUi: reachable from the ingress controller; reaches only platform and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cheese-platform-ui
+  labels:
+    {{- include "cheese.componentLabels" (list $root "platform-ui") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cheese.componentSelectorLabels" (list $root "platform-ui") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - { port: http, protocol: TCP }
+      from:
+        {{- toYaml $np.ingressFrom | nindent 8 }}
+  egress:
+    - ports:
+        - { port: 8000, protocol: TCP }
+      to:
+        - podSelector:
+            matchLabels:
+              {{- include "cheese.componentSelectorLabels" (list $root "platform") | nindent 14 }}
+    - ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+      to:
+        {{- toYaml $np.dns | nindent 8 }}
+{{- end }}
+{{- if .Values.licensingAgent.enabled }}
+---
+# licensing agent: no ingress; HTTPS to the licensing server and the Kubernetes API, DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dmch-licensing-agent
+  labels:
+    {{- include "cheese.componentLabels" (list $root "licensing-agent") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cheese.componentSelectorLabels" (list $root "licensing-agent") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - ports:
+        {{- range $np.licensingAgent.egressPorts }}
+        - { port: {{ . }}, protocol: TCP }
+        {{- end }}
+      to:
+        {{- toYaml $np.licensingAgent.egressTo | nindent 8 }}
+    - ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+      to:
+        {{- toYaml $np.dns | nindent 8 }}
+{{- end }}
+{{- if .Values.releaseSync.enabled }}
+---
+# release sync: no ingress; HTTPS to the object store, DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cheese-release-sync
+  labels:
+    {{- include "cheese.componentLabels" (list $root "release-sync") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cheese.componentSelectorLabels" (list $root "release-sync") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - ports:
+        {{- range $np.releaseSync.egressPorts }}
+        - { port: {{ . }}, protocol: TCP }
+        {{- end }}
+      to:
+        {{- toYaml $np.releaseSync.egressTo | nindent 8 }}
+    - ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+      to:
+        {{- toYaml $np.dns | nindent 8 }}
+{{- end }}
+{{- end }}

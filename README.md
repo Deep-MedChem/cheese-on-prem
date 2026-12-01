@@ -17,11 +17,11 @@ that matches your infrastructure — each is self-contained and has its own guid
 | | Install | Guide | Use it when |
 |---|---|---|---|
 | <kbd>🐳 compose</kbd> | **Docker Compose on a single host** | **[docs/compose-install.md](docs/compose-install.md)** | The standard install. You have a VM or physical server and want the whole platform running with one command. Start here unless you specifically need Kubernetes. |
-| <kbd>☸️ k8s</kbd> | **Kubernetes (Helm chart)** | **[k8s/README.md](k8s/README.md)** | You already run a Kubernetes cluster and want CHEESE deployed into it with your existing storage, ingress and secret management. |
+| <kbd>☸️ k8s</kbd> | **CHEESE V2 on Kubernetes (Helm chart)** | **[k8s/README.md](k8s/README.md)** | You already run a Kubernetes cluster and want the V2 search platform deployed into it with your existing storage, ingress and secret management. |
 | <kbd>📦 v2 offline</kbd> | **CHEESE V2 from an offline bundle** | **[docs/v2-offline.md](docs/v2-offline.md)** | Air-gapped host: the V2 search stack, signed releases and the CLI arrive as one verified bundle; `cheese v2 start/status/stop/update`. No network or credentials needed. |
 
-Both install types run the same product images and read the same databases. They
-differ only in how the containers are orchestrated.
+The Kubernetes chart and the offline bundle run the same V2 images and the same
+signed library releases; the Docker Compose install runs CHEESE Classic.
 
 CHEESE V2 hardware, disk and network sizing, for a single host or a cluster:
 **[docs/v2-system-requirements.md](docs/v2-system-requirements.md)**.
