@@ -7,11 +7,17 @@ on:
     paths:
       - "k8s/charts/**"
       - "k8s/tests/**"
+      - "k8s/scripts/**"
+      - "k8s/manifests/offline/**"
+      - "k8s/docs/airgap.md"
       - ".github/workflows/k8s-chart.yml"
   pull_request:
     paths:
       - "k8s/charts/**"
       - "k8s/tests/**"
+      - "k8s/scripts/**"
+      - "k8s/manifests/offline/**"
+      - "k8s/docs/airgap.md"
       - ".github/workflows/k8s-chart.yml"
 
 permissions:
@@ -31,3 +37,5 @@ jobs:
           version: ${{ matrix.helm }}
       - name: render tests
         run: k8s/tests/render.sh
+      - name: offline import tests
+        run: python3 -m unittest discover -s k8s/tests

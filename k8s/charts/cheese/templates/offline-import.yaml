@@ -1,0 +1,63 @@
+{{- if and .Values.offline.enabled .Values.offline.importMedia }}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" .Values.offline.trustedDigest) }}{{ fail "offline.importMedia needs offline.trustedDigest=sha256:<64 hex>" }}{{ end }}
+# Render separately, like the identity Job. Media is a folder on the licensed node;
+# ConfigMap cheese-import holds import-offline-data and rendered.yaml.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: cheese-import-
+  labels:
+    app.kubernetes.io/component: cheese-offline-import
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: cheese-offline-import
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      {{- with (include "cheese.imagePullSecrets" .) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      nodeSelector:
+        {{- toYaml .Values.platform.nodeSelector | nindent 8 }}
+      {{- with .Values.platform.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.platform.podSecurityContext | nindent 8 }}
+        # Storage that honours fsGroup hands the volume root to the service user.
+        fsGroup: {{ .Values.platform.podSecurityContext.runAsGroup }}
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: import
+          image: {{ include "cheese.image" (list . .Values.platform.image "dmc-platform-backend") | quote }}
+          imagePullPolicy: {{ .Values.platform.image.pullPolicy }}
+          command: ["python", "-I", "/import/import-offline-data"]
+          args:
+            - --rendered=/import/rendered.yaml
+            - --media=/media
+            - --data=/data
+            - {{ printf "--trusted-digest=%s" .Values.offline.trustedDigest }}
+          securityContext:
+            {{- toYaml .Values.platform.securityContext | nindent 12 }}
+          resources:
+            requests: {cpu: 500m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: media, mountPath: /media, readOnly: true}
+            - {name: import, mountPath: /import, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "cheese.dataClaimName" . }}
+        - name: media
+          hostPath: {path: {{ .Values.offline.importMedia | quote }}, type: Directory}
+        - name: import
+          configMap: {name: {{ default "cheese-import" .Values.offline.importConfigMap | quote }}}
+{{- end }}

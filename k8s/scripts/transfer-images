@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Move the pinned backend and UI between registries via disconnected OCI media."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+import yaml
+
+
+def manifest_digest(layout):
+    descriptors = json.loads((layout / "index.json").read_bytes())["manifests"]
+    if len(descriptors) != 1:
+        raise ValueError(f"{layout}: expected a single release manifest or multi-platform index")
+    digest = descriptors[0]["digest"]
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError(f"{layout}: invalid manifest digest")
+    blob = layout / "blobs" / "sha256" / digest[7:]
+    if hashlib.sha256(blob.read_bytes()).hexdigest() != digest[7:]:
+        raise ValueError(f"{layout}: corrupt manifest")
+    return digest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=["export", "import"])
+    parser.add_argument("--registry", required=True, help="host[:port][/repository-key]")
+    parser.add_argument("--release", required=True, type=Path)
+    parser.add_argument("--release-sha256", required=True, help="release.yaml digest from the trusted handoff")
+    parser.add_argument("--media", required=True, type=Path, help="directory containing the two OCI layouts")
+    args = parser.parse_args()
+    raw = args.release.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != args.release_sha256.removeprefix("sha256:"):
+        parser.error("release.yaml differs from the trusted digest")
+    release = yaml.safe_load(raw)
+    if release["format"] != "onprem-release/1" or release["product"] != "cheese":
+        parser.error("expected a CHEESE onprem-release/1 file")
+    registry = args.registry.rstrip("/")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*(?::[0-9]+)?(?:/[a-z0-9][a-z0-9._-]*)*", registry):
+        parser.error("use the Docker registry endpoint, optionally followed by its repository key")
+    if args.mode == "export":
+        args.media.mkdir(parents=True, exist_ok=True)
+    for name in ("dmc-platform-backend", "cheese-search-ui"):
+        image = release["components"][name]["image"]
+        pin = image["digest"]
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", pin):
+            parser.error(f"invalid {name} release digest")
+        repo = registry + "/" + image["repository"]
+        layout = args.media / name
+        if args.mode == "export" and not layout.exists():
+            with tempfile.TemporaryDirectory(dir=args.media) as tmp:
+                stage = Path(tmp) / name
+                subprocess.run(["crane", "pull", "--format=oci", repo + "@" + pin, stage], check=True)
+                if manifest_digest(stage) != pin:
+                    raise ValueError(f"{name}: exported manifest differs from the release")
+                stage.rename(layout)
+        if manifest_digest(layout) != pin:
+            raise ValueError(f"{name}: OCI layout differs from the release")
+        if args.mode == "import":
+            tag = repo + ":sha256-" + pin[7:]
+            subprocess.run(["crane", "push", layout, tag], check=True)
+            got = subprocess.check_output(["crane", "digest", tag], text=True).strip()
+            if got != pin:
+                raise ValueError(f"{name}: registry reports {got}, expected {pin}")
+        print(f"{name} {pin}", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

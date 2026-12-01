@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Write a local, reviewable CHEESE operations report using read-only kubectl calls."""
+import argparse
+from collections import Counter
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROUTES = {"/api/v2/" + name for name in (
+    "catalog", "search", "search_substructure", "search_cheese", "search_auto",
+    "usage", "structure_queries:validate", "substructure", "sample", "search_auto:plan",
+    "search_auto:stream", "selections:validate", "selections:estimate", "selections", "docs", "openapi.json",
+)}
+REASONS = {"OOMKilled", "Error", "Completed", "CrashLoopBackOff", "ImagePullBackOff",
+           "ErrImagePull", "ContainerCreating", "CreateContainerConfigError",
+           "PodInitializing", "RunContainerError"}
+FIELDS = re.compile(r"(?:^|\s)(path|status|duration_ms)=([^\s]+)")
+LOG = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)? \[(\w+)\s*\]\s+(\w+)\s*(.*)$")
+LIMIT = 20000
+
+
+def summarize(lines):
+    requests, failures = Counter(), Counter()
+    for line in lines:
+        match = LOG.fullmatch(line)
+        if not match:
+            continue
+        level, event, details = match.groups()
+        if event != "request_complete":
+            if level in {"warning", "error", "critical", "exception"}:
+                known = {"catalogue_warm_failed", "memory_release_failed", "auto_search_stream_failed"}
+                failures[event if event in known else "other_" + level] += 1
+            continue
+        fields = dict(FIELDS.findall(details))
+        route = fields.get("path", "").split("?", 1)[0]
+        if route in {"/health/ready", "/health/live"}:
+            continue
+        status = fields.get("status", "")
+        if re.fullmatch(r"[1-5][0-9]{2}", status):
+            requests[(route if route in ROUTES else "other", int(status))] += 1
+    return requests, failures
+
+
+def report(args):
+    command = ["kubectl", "--request-timeout=30s", "-n", args.namespace]
+    if args.context:
+        command += ["--context", args.context]
+    selector = f"app.kubernetes.io/name=cheese,app.kubernetes.io/instance={args.release}"
+    pods = json.loads(subprocess.check_output(command + ["get", "pods", "-l", selector, "-o", "json"]))
+    states, coverage = [], []
+    counts, failures = Counter(), Counter()
+    for pod in pods["items"]:
+        component = pod["metadata"]["labels"].get("app.kubernetes.io/component")
+        if component not in {"platform", "platform-ui"}:
+            continue
+        container = "platform" if component == "platform" else "ui"
+        status = next((s for s in pod.get("status", {}).get("containerStatuses", []) if s["name"] == container), {})
+        image = next(c["image"] for c in pod["spec"]["containers"] if c["name"] == container)
+        digest = re.search(r"@(sha256:[a-f0-9]{64})$", image)
+        state = status.get("state", {})
+        detail = state.get("waiting") or state.get("terminated") or {}
+        reason = detail.get("reason")
+        last = status.get("lastState", {}).get("terminated", {}).get("reason")
+        states.append(dict(component=component, ready=status.get("ready", False),
+                           restarts=status.get("restartCount", 0), image_digest=digest[1] if digest else None,
+                           state=next((k for k in ("running", "waiting", "terminated") if k in state), "unknown"),
+                           reason=reason if reason in REASONS else None, previous_reason=last if last in REASONS else None))
+        if component != "platform":
+            continue
+        for previous in ([False, True] if status.get("restartCount") else [False]):
+            cmd = command + ["logs", pod["metadata"]["name"], "-c", container,
+                             "--since=" + args.since, "--tail=" + str(LIMIT)]
+            if previous:
+                cmd.append("--previous")
+            out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            lines = out.stdout.decode(errors="replace").splitlines()
+            coverage.append(dict(previous=previous, readable=out.returncode == 0,
+                                 possibly_truncated=len(lines) >= LIMIT))
+            if out.returncode == 0:
+                requests, errors = summarize(lines)
+                counts.update(requests)
+                failures.update(errors)
+    if not states:
+        raise SystemExit("No CHEESE platform or UI pods found. Check namespace, context and release.")
+    return dict(created_utc=dt.datetime.now(dt.timezone.utc).isoformat(), window=args.since,
+                containers=states, log_coverage=coverage, backend_warnings_and_errors=dict(failures),
+                requests=[dict(route=r, http_status=s, count=n) for (r, s), n in sorted(counts.items())])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--context")
+    parser.add_argument("--namespace", default="cheese")
+    parser.add_argument("--release", default="cheese")
+    parser.add_argument("--since", default="24h")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if not re.fullmatch(r"[1-9][0-9]*[smh]", args.since):
+        parser.error("--since must be a positive duration such as 30m or 24h")
+    if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", args.release):
+        parser.error("invalid Helm release name")
+    os.umask(0o077)
+    result = report(args)
+    with args.output.open("x") as f:
+        json.dump(result, f, indent=2)
+        f.write("\n")
+    print(f"Review {args.output} locally before sharing it.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, subprocess.CalledProcessError) as e:
+        sys.exit(str(e))

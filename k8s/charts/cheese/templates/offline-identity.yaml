@@ -1,0 +1,51 @@
+{{- if and .Values.offline.enabled .Values.offline.identityProbe -}}
+# Render separately before installation; only the backend's bootstrap command runs.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: cheese-identity-
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: cheese-offline-identity
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      {{- with (include "cheese.imagePullSecrets" .) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      nodeSelector:
+        {{- toYaml .Values.platform.nodeSelector | nindent 8 }}
+      {{- with .Values.platform.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.platform.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.platform.podSecurityContext | nindent 8 }}
+      containers:
+        - name: identity
+          image: {{ include "cheese.image" (list . .Values.platform.image "dmc-platform-backend") | quote }}
+          imagePullPolicy: {{ .Values.platform.image.pullPolicy }}
+          args: ["machine-id"]
+          env:
+            - {name: DMC_HOST_ID_FILE, value: /licenses/host-id}
+          securityContext:
+            {{- toYaml .Values.platform.securityContext | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: host-id, mountPath: /licenses/host-id, readOnly: true}
+      volumes:
+        - name: host-id
+          hostPath: {path: /etc/machine-id, type: File}
+{{- end }}

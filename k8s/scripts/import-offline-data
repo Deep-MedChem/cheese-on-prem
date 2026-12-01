@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Copy the libraries and model a rendered chart selects onto the data volume.
+
+  helm template cheese cheese-<version>.tgz -n cheese -f values-offline.yaml -f site.yaml > rendered.yaml
+  import-offline-data --rendered rendered.yaml --media BUNDLE --data DIR --trusted-digest sha256:HEX
+
+BUNDLE is the extracted core bundle, or any part of it that has SHA256SUMS and the
+selected folders. DIR is the data volume. A folder appears by one rename after every
+file on the volume matches SHA256SUMS; a folder already there is re-verified and
+never changed. One import runs per volume at a time: a second one on the same host
+is refused before it touches anything. Python 3.9+, standard library only.
+"""
+
+import argparse
+import fcntl
+import hashlib
+import os
+import re
+import shutil
+import sys
+
+# The chart's wait-for-data arguments: "<mount>/<folder>/manifest.json=<sha256>".
+PIN = re.compile(
+    r'^\s+- "/[^"=]*?/(releases/[\w.-]+/[\w.-]+|models/[0-9a-f]{64})/manifest\.json=([0-9a-f]{64})"$', re.M
+)
+LINE = re.compile(r"([0-9a-f]{64}) [ *](.+)")
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while block := handle.read(1 << 22):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def read_sums(path, trusted):
+    with open(path, "rb") as handle:
+        content = handle.read()  # once: the bytes parsed are the bytes hashed
+    got = hashlib.sha256(content).hexdigest()
+    if got != trusted:
+        sys.exit(f"ERROR: {path} is sha256:{got}, not the trusted sha256:{trusted}")
+    sums = {}
+    for line in content.decode("utf-8").splitlines():
+        match = LINE.fullmatch(line)
+        if not match or match[2].startswith("/") or ".." in match[2].split("/"):
+            sys.exit(f"ERROR: unusable SHA256SUMS line: {line!r}")
+        sums[match[2]] = match[1]
+    return sums
+
+
+def lock(data):
+    """Hold the volume for this run; the kernel drops it when the process ends."""
+    handle = os.open(data, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(f"ERROR: another import is writing to {data}; wait for it, then repeat this command")
+    except OSError as error:
+        sys.exit(f"ERROR: cannot lock {data}: {error}")
+    return handle
+
+
+def refuse_links(data, folder):
+    """Nothing between the volume root and the folder may lead elsewhere."""
+    path = data
+    for part in folder.split("/"):
+        path = os.path.join(path, part)
+        if os.path.islink(path):
+            raise ValueError(f"{path} is a link")
+
+
+def verify(folder, files):
+    """Raise unless folder holds exactly these files with these hashes."""
+
+    def unreadable(error):
+        raise error
+
+    found = set()
+    for root, dirs, names in os.walk(folder, onerror=unreadable):
+        for name in dirs + names:
+            path = os.path.join(root, name)
+            if os.path.islink(path):
+                raise ValueError(f"{path} is a link")
+            if name in names:
+                found.add(os.path.relpath(path, folder))
+    if found != set(files):
+        raise ValueError(f"{folder}: missing or extra files, e.g. {sorted(found ^ set(files))[0]}")
+    for name, want in files.items():
+        if sha256(os.path.join(folder, name)) != want:
+            raise ValueError(f"{os.path.join(folder, name)} does not match SHA256SUMS")
+
+
+def install(source, data, folder, files):
+    refuse_links(data, folder)
+    target = os.path.join(data, folder)
+    if os.path.lexists(target):
+        verify(target, files)
+        return "present"
+    part = os.path.join(os.path.dirname(target), ".partial." + os.path.basename(target))
+    if os.path.lexists(part):
+        shutil.rmtree(part)  # an interrupted run
+    for name in files:
+        path = os.path.join(part, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        shutil.copyfile(os.path.join(source, name), path)
+    os.sync()
+    verify(part, files)  # what is on the volume, not what was read from the media
+    os.rename(part, target)
+    os.sync()
+    return "ok"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--rendered", required=True, help="helm template output for this site")
+    parser.add_argument("--media", required=True, help="extracted core bundle")
+    parser.add_argument("--data", required=True, help="the data volume")
+    parser.add_argument("--trusted-digest", required=True, help="sha256 of SHA256SUMS, from the delivery entry")
+    args = parser.parse_args()
+    os.umask(0o022)
+
+    with open(args.rendered, encoding="utf-8") as handle:
+        pins = dict(PIN.findall(handle.read()))
+    if not any(p.startswith("releases/") for p in pins) or not any(p.startswith("models/") for p in pins):
+        sys.exit(f"ERROR: {args.rendered} pins no library and model (is platform.waitForData off?)")
+    if not os.path.isdir(args.data):
+        sys.exit(f"ERROR: {args.data} is not a directory; mount the data volume first")
+    held = lock(args.data)
+    sums = read_sums(os.path.join(args.media, "SHA256SUMS"), args.trusted_digest.removeprefix("sha256:"))
+
+    # Every selected folder must be in the bundle before anything is copied.
+    plan = []
+    for folder, want in pins.items():
+        source = "payload/models/" if folder.startswith("models/") else f"payload/{folder}/"
+        files = {path[len(source) :]: sha for path, sha in sums.items() if path.startswith(source)}
+        if files.get("manifest.json") != want or "manifest.sig" not in files:
+            sys.exit(f"ERROR: the bundle has no signed {folder} with manifest {want}; chart and media do not match")
+        plan.append((folder, os.path.join(args.media, source), files))
+    failed = False
+    for folder, source, files in plan:
+        try:
+            state = install(source, args.data, folder, files)
+            print(f"{state:8} {folder} ({len(files)} files)", flush=True)
+        except (OSError, ValueError) as error:
+            print(f"ERROR    {folder}: {error}", file=sys.stderr, flush=True)
+            failed = True
+    os.close(held)
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
