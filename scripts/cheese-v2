@@ -202,6 +202,9 @@ load_host_conf() {
   HOSTCONF=([CHEESE_V2_BIND]=127.0.0.1 [CHEESE_V2_UI_PORT]=$DEFAULT_UI_PORT [CHEESE_V2_API_PORT]=$DEFAULT_API_PORT)
   [ -f "$PREFIX/config/v2.conf" ] && read_kv "$PREFIX/config/v2.conf" HOSTCONF
   [[ "${HOSTCONF[CHEESE_V2_BIND]}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "CHEESE_V2_BIND must be an IPv4 address"
+  if [ -n "${HOSTCONF[CHEESE_V2_LEGACY_NETWORK]:-}" ]; then
+    [[ "${HOSTCONF[CHEESE_V2_LEGACY_NETWORK]}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || die "invalid CHEESE_V2_LEGACY_NETWORK"
+  fi
   local port
   for port in CHEESE_V2_UI_PORT CHEESE_V2_API_PORT; do
     if ! [[ "${HOSTCONF[$port]}" =~ ^[0-9]+$ ]] || ((HOSTCONF[$port] < 1 || HOSTCONF[$port] > 65535)); then
@@ -742,6 +745,7 @@ render_runtime_env() {
   local tmp="$PREFIX/state/.runtime.env.$$"
   {
     printf "CHEESE_V2_BACKEND_IMAGE='cheese-v2/backend:%s'\n" "$short"
+    printf "CHEESE_V2_LEGACY_NETWORK='%s'\n" "${HOSTCONF[CHEESE_V2_LEGACY_NETWORK]:-}"
     printf "CHEESE_V2_UI_IMAGE='%s'\n" "$ui_image"
     printf "CHEESE_V2_CONFIG_DIR='%s'\n" "$PREFIX/config"
     printf "CHEESE_V2_DATA_DIR='%s'\n" "$PREFIX/data"
@@ -759,7 +763,11 @@ render_runtime_env() {
 }
 
 compose() {
-  docker compose -p "${STATE[PROJECT]}" -f "$CURRENT/cli/v2/compose.yaml" \
+  local -a files=(-f "$CURRENT/cli/v2/compose.yaml")
+  if [ -n "${HOSTCONF[CHEESE_V2_LEGACY_NETWORK]:-}" ] && [ -f "$CURRENT/cli/v2/compose.legacy-ui.yaml" ]; then
+    files+=(-f "$CURRENT/cli/v2/compose.legacy-ui.yaml")
+  fi
+  docker compose -p "${STATE[PROJECT]}" "${files[@]}" \
     --env-file "$PREFIX/state/runtime.env" "$@"
 }
 

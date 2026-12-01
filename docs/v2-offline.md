@@ -370,3 +370,32 @@ cheese download-dbs --dest /srv/cheese-legacy --library-profile /path/to/site.ts
 
 This uses Classic's existing S3 credentials, disk-space estimate and engine
 registration. A profile containing only V2 rows skips the legacy download.
+
+### Connect the optional clustered search engine
+
+The seven clustered libraries in the reference profile require approximately
+4.74 TB of local index storage in total. Sites can select fewer. Install the
+Classic database engine, its licence, models and selected indexes on the host.
+The V2 backend only loads the signed V2 libraries.
+
+Create a private bridge for this installation, and start the standalone
+database service from the configured Classic installation shell:
+
+```bash
+export CHEESE_V2_LEGACY_NETWORK=cheese-legacy-search
+docker network create --internal "$CHEESE_V2_LEGACY_NETWORK"
+source "$REPO_FOLDER/scripts/_compose-env"
+docker compose -p "$COMPOSE_PROJECT_NAME" -f "$REPO_FOLDER/docker-compose.yml" \
+  -f "$REPO_FOLDER/v2/compose.legacy-db.yaml" up -d --no-deps db
+```
+
+Set `CHEESE_V2_LEGACY_NETWORK=cheese-legacy-search` in the V2 installation's
+`config/v2.conf`, then run `cheese v2 start`. The updated V2 UI reads the
+engine's loaded inventory. The *Legacy enumerated* shelf offers the selected,
+loaded indexes for plain similarity searches. The local V2 API serves the
+synthon and in-stock releases independently. A site with multiple installations
+should give each bridge its own name.
+
+To detach the legacy engine, remove the network setting from `v2.conf` and
+run `cheese v2 start` again. The standalone Classic service and its files can
+then be retired on the site's own schedule.

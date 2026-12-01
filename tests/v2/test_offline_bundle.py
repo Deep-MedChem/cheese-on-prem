@@ -760,6 +760,25 @@ class OfflineBundleTest(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("pinned by digest", failed.stderr)
 
+    def test_legacy_network_attaches_only_the_ui(self):
+        bundle, digest = self.build(self.payload())
+        self.install(bundle, digest)
+        with (self.prefix / "config/v2.conf").open("a") as conf:
+            conf.write("CHEESE_V2_LEGACY_NETWORK=site-search\n")
+        self.cheese("status")
+        cli = self.prefix / "current/cli/v2"
+        config = json.loads(subprocess.run([
+            REAL_DOCKER, "compose", "-f", cli / "compose.yaml", "-f", cli / "compose.legacy-ui.yaml",
+            "--env-file", self.prefix / "state/runtime.env", "config", "--format", "json",
+        ], capture_output=True, check=True, text=True).stdout)
+        self.assertEqual(config["networks"]["legacy"]["name"], "site-search")
+        for service in ("backend", "edge"):
+            self.assertNotIn("legacy", config["services"][service]["networks"])
+        ui = config["services"]["ui"]
+        self.assertEqual(set(ui["networks"]), {"legacy", "internal"})
+        self.assertEqual(ui["environment"]["CHEESE_LEGACY_DATABASE_URL"], "http://legacy-db:8001")
+        self.assertTrue(any(str(cli.resolve() / "compose.legacy-ui.yaml") in call for call in self.docker_calls()))
+
     def test_rendered_compose_matches_the_runtime_contract(self):
         bundle, digest = self.build(self.payload())
         self.install(bundle, digest)
