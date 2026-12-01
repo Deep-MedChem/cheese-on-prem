@@ -1,17 +1,29 @@
-"""import-offline-data: subset, corruption, retry and immutability.
+"""import-offline-data: subset, corruption, retry, immutability, links and locking.
 
 python3 -m unittest discover -s k8s/tests
 """
 
+import fcntl
 import hashlib
+import importlib.machinery
+import importlib.util
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "import-offline-data"
+
+
+def load_script():
+    loader = importlib.machinery.SourceFileLoader("import_offline_data", str(SCRIPT))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    with mock.patch.object(sys, "dont_write_bytecode", True):
+        loader.exec_module(module)
+    return module
 
 
 class ImportTest(unittest.TestCase):
@@ -49,7 +61,7 @@ class ImportTest(unittest.TestCase):
     def run_import(self, trusted=None):
         command = [sys.executable, "-I", SCRIPT, "--rendered", self.root / "rendered.yaml", "--media", self.media]
         command += ["--data", self.data, "--trusted-digest", trusted or self.trusted]
-        return subprocess.run(command, capture_output=True, text=True)
+        return subprocess.run(command, capture_output=True, text=True, timeout=60)
 
     def installed(self):
         return sorted(str(p.parent.relative_to(self.data)) for p in self.data.rglob("manifest.json"))
@@ -106,6 +118,89 @@ class ImportTest(unittest.TestCase):
         (target / "sub dir/data.bin").unlink()
         (target / "sub dir/data.bin").symlink_to(self.media / "payload/releases/aa/1.1/sub dir/data.bin")
         self.assertIn("is a link", self.run_import().stderr)
+
+    def test_links_on_the_volume_are_refused(self):
+        outside = self.root / "outside"
+        self.run_import()
+        for link in ("releases/aa/1.1", "releases/aa", "releases", "models", f"models/{self.model}"):
+            with self.subTest(link):
+                # The link leads to a copy that would verify, or that could be written into.
+                path = self.data / link
+                path.rename(outside)
+                path.symlink_to(outside)
+                before = sorted(str(p) for p in outside.rglob("*"))
+                result = self.run_import()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"{path} is a link", result.stderr)
+                self.assertTrue(path.is_symlink())
+                self.assertEqual(sorted(str(p) for p in outside.rglob("*")), before)
+                path.unlink()
+                outside.rename(path)
+        self.assertEqual(self.run_import().stdout.count("present"), 3)
+
+    def test_dangling_and_partial_links_are_refused(self):
+        (self.data / "releases").mkdir()
+        (self.data / "releases/aa").symlink_to(self.root / "nowhere")
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "keep").write_text("keep")
+        (self.data / "releases/bb").mkdir()
+        (self.data / "releases/bb/.partial.2.1").symlink_to(outside)
+        result = self.run_import()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.installed(), [f"models/{self.model}"])
+        self.assertFalse((self.root / "nowhere").exists())
+        self.assertEqual([p.name for p in outside.iterdir()], ["keep"])
+
+    def test_second_import_is_refused_and_changes_nothing(self):
+        partial = self.data / "releases/aa/.partial.1.1/half"
+        partial.parent.mkdir(parents=True)
+        partial.write_text("another run is writing this")
+        handle = os.open(self.data, os.O_RDONLY)
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            result = self.run_import()
+        finally:
+            os.close(handle)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("another import is writing", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(sorted(p for p in self.data.rglob("*") if p.is_file()), [partial])
+        # The lock dies with its holder, and leaves no file behind to clean up.
+        self.assertEqual(self.run_import().returncode, 0)
+        self.assertEqual(self.installed(), [f"models/{self.model}", "releases/aa/1.1", "releases/bb/2.1"])
+
+    def test_killed_import_releases_the_lock(self):
+        sums = self.media / "SHA256SUMS"
+        content = sums.read_bytes()
+        sums.unlink()
+        os.mkfifo(sums)
+        command = [sys.executable, "-I", SCRIPT, "--rendered", self.root / "rendered.yaml", "--media", self.media]
+        command += ["--data", self.data, "--trusted-digest", self.trusted]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
+            try:
+                writer = os.open(sums, os.O_WRONLY)  # returns once the first run, holding the lock, is reading
+                self.addCleanup(os.close, writer)
+                self.assertIn("another import is writing", self.run_import().stderr)
+            finally:
+                first.kill()
+        sums.unlink()
+        sums.write_bytes(content)
+        self.assertEqual(self.run_import().returncode, 0)
+
+    def test_sums_are_read_once(self):
+        module = load_script()
+        sums = self.media / "SHA256SUMS"
+        opened = []
+
+        def counting(path, *args, **kwargs):
+            opened.append(str(path))
+            return open(path, *args, **kwargs)
+
+        with mock.patch.object(module, "open", counting, create=True):
+            parsed = module.read_sums(str(sums), self.trusted.removeprefix("sha256:"))
+        self.assertEqual(opened, [str(sums)])
+        self.assertEqual(parsed["payload/models/manifest.json"], self.model)
 
     def test_refused_before_anything_is_written(self):
         self.assertIn("not the trusted", self.run_import("sha256:" + "0" * 64).stderr)

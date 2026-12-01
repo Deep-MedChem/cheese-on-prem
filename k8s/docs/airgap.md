@@ -92,7 +92,7 @@ kubectl -n cheese create configmap cheese-import --from-file=import-offline-data
 JOB=$(helm template "${CHART[@]}" --set offline.importMedia=/srv/cheese-core \
   --set offline.trustedDigest=<core digest> --show-only templates/offline-import.yaml \
   | kubectl -n cheese create -f - -o name)
-kubectl -n cheese logs -f "$JOB" --pod-running-timeout=10m
+until kubectl -n cheese logs -f "$JOB"; do sleep 5; done   # repeats until the container starts; if it never does: kubectl -n cheese get events
 kubectl -n cheese wait --for=condition=complete "$JOB" --timeout=1m
 ```
 
@@ -111,6 +111,11 @@ its root owned by 10001 first.
 | `ok` | copied, read back, matches `SHA256SUMS`, then put in place by one rename |
 | `present` | already there; every file verified again |
 | `ERROR` | that folder was not installed, or an existing one differs. Fix the media and repeat the same command. An existing folder is never changed |
+| `ERROR: another import is writing` | nothing was touched. Wait for the running import, then repeat the command |
+
+Run imports for one volume from one host at a time: the lock on the volume root holds between
+Jobs and host runs on that host, not necessarily between NFS clients. Links below the volume
+root are refused, so `releases`, `models` and the folders in them must be real directories.
 
 ## 5. License the node
 
@@ -139,7 +144,7 @@ libraries load. A replaced or reinstalled node has a new identity: change `nodeS
 helm install "${CHART[@]}" --wait --timeout 2h
 kubectl -n cheese rollout status deploy/cheese-platform --timeout=2h
 kubectl -n cheese exec deploy/cheese-platform -c platform -- \
-  python -c "import entrypoint; entrypoint.main()" verify-license
+  python -c "import entrypoint; entrypoint.main()" verify-license   # ✅ Valid license (offline license file, …); fails otherwise
 kubectl -n cheese port-forward svc/cheese-platform-ui 3000:3000 &   # http://127.0.0.1:3000
 ./verify-site http://127.0.0.1:3000 mcule-aa-in-stock=2026-08-01.2 vast-2026-h2=2026-h2.3   # your libraries
 # Expect a timeout or refusal; use a test endpoint known to be reachable from an unrestricted control pod.

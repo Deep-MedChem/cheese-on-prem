@@ -7,10 +7,12 @@
 BUNDLE is the extracted core bundle, or any part of it that has SHA256SUMS and the
 selected folders. DIR is the data volume. A folder appears by one rename after every
 file on the volume matches SHA256SUMS; a folder already there is re-verified and
-never changed. Python 3.9+, standard library only.
+never changed. One import runs per volume at a time: a second one on the same host
+is refused before it touches anything. Python 3.9+, standard library only.
 """
 
 import argparse
+import fcntl
 import hashlib
 import os
 import re
@@ -33,17 +35,39 @@ def sha256(path):
 
 
 def read_sums(path, trusted):
-    got = sha256(path)
+    with open(path, "rb") as handle:
+        content = handle.read()  # once: the bytes parsed are the bytes hashed
+    got = hashlib.sha256(content).hexdigest()
     if got != trusted:
         sys.exit(f"ERROR: {path} is sha256:{got}, not the trusted sha256:{trusted}")
     sums = {}
-    with open(path, encoding="utf-8") as handle:
-        for line in handle.read().splitlines():
-            match = LINE.fullmatch(line)
-            if not match or match[2].startswith("/") or ".." in match[2].split("/"):
-                sys.exit(f"ERROR: unusable SHA256SUMS line: {line!r}")
-            sums[match[2]] = match[1]
+    for line in content.decode("utf-8").splitlines():
+        match = LINE.fullmatch(line)
+        if not match or match[2].startswith("/") or ".." in match[2].split("/"):
+            sys.exit(f"ERROR: unusable SHA256SUMS line: {line!r}")
+        sums[match[2]] = match[1]
     return sums
+
+
+def lock(data):
+    """Hold the volume for this run; the kernel drops it when the process ends."""
+    handle = os.open(data, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(f"ERROR: another import is writing to {data}; wait for it, then repeat this command")
+    except OSError as error:
+        sys.exit(f"ERROR: cannot lock {data}: {error}")
+    return handle
+
+
+def refuse_links(data, folder):
+    """Nothing between the volume root and the folder may lead elsewhere."""
+    path = data
+    for part in folder.split("/"):
+        path = os.path.join(path, part)
+        if os.path.islink(path):
+            raise ValueError(f"{path} is a link")
 
 
 def verify(folder, files):
@@ -67,7 +91,9 @@ def verify(folder, files):
             raise ValueError(f"{os.path.join(folder, name)} does not match SHA256SUMS")
 
 
-def install(source, target, files):
+def install(source, data, folder, files):
+    refuse_links(data, folder)
+    target = os.path.join(data, folder)
     if os.path.lexists(target):
         verify(target, files)
         return "present"
@@ -100,6 +126,7 @@ def main():
         sys.exit(f"ERROR: {args.rendered} pins no library and model (is platform.waitForData off?)")
     if not os.path.isdir(args.data):
         sys.exit(f"ERROR: {args.data} is not a directory; mount the data volume first")
+    held = lock(args.data)
     sums = read_sums(os.path.join(args.media, "SHA256SUMS"), args.trusted_digest.removeprefix("sha256:"))
 
     # Every selected folder must be in the bundle before anything is copied.
@@ -113,11 +140,12 @@ def main():
     failed = False
     for folder, source, files in plan:
         try:
-            state = install(source, os.path.join(args.data, folder), files)
+            state = install(source, args.data, folder, files)
             print(f"{state:8} {folder} ({len(files)} files)", flush=True)
         except (OSError, ValueError) as error:
             print(f"ERROR    {folder}: {error}", file=sys.stderr, flush=True)
             failed = True
+    os.close(held)
     sys.exit(1 if failed else 0)
 
 
