@@ -794,6 +794,8 @@ class OfflineBundleTest(unittest.TestCase):
         backend, ui, edge = services["backend"]["environment"], services["ui"]["environment"], services["edge"]
         self.assertEqual(backend["ONPREM_SEARCH_ONLY"], "true")
         self.assertEqual(backend["ENVIRONMENT"], "production")
+        self.assertEqual(backend["DMC_CATALOGUE_SUBSTRUCTURE_MODE"], "light")
+        self.assertEqual(backend["DMC_CATALOGUE_ROWS_STORAGE"], "mmap")
         self.assertEqual(json.loads(backend["LOCAL_LIBRARY_MANIFESTS_JSON"]),
                          {"mcule-aa-in-stock": "/data/releases/mcule-aa-in-stock/r2026-11-01/manifest.json"})
         self.assertEqual(backend["RELEASE_PUBLIC_KEY_B64"], self.key)

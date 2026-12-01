@@ -299,6 +299,12 @@ Operator settings in `<prefix>/config/` (applied on the next `cheese v2 start`):
 | `backend.env`, `ui.env` | extra container environment (cannot override the contract above) |
 | `secrets.env` | empty by default, mode 0600; passed to both containers |
 
+New installations set `DMC_CATALOGUE_SUBSTRUCTURE_MODE=light` and
+`DMC_CATALOGUE_ROWS_STORAGE=mmap` in `backend.env`. These settings let the OS
+page stock catalogue rows and fingerprint screens from disk. Substructure hits
+still receive an exact RDKit match. Existing installations can add these lines
+to `backend.env` and run `cheese v2 start` to apply them.
+
 ## 6. Trust model
 
 | What | Protected by |

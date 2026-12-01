@@ -185,12 +185,16 @@ CHEESE_V2_UI_PORT=${DEFAULT_UI_PORT}
 CHEESE_V2_API_PORT=${DEFAULT_API_PORT}
 EOF
   fi
-  for service in backend ui; do
-    [ -f "$PREFIX/config/$service.env" ] || cat >"$PREFIX/config/$service.env" <<EOF
-# Extra environment for the $service container (KEY=VALUE per line).
-# Cannot override the release contract set in compose.yaml.
+  if [ ! -f "$PREFIX/config/backend.env" ]; then
+    cat >"$PREFIX/config/backend.env" <<'EOF'
+# Stock catalogue rows and substructure screening use memory-mapped data.
+DMC_CATALOGUE_SUBSTRUCTURE_MODE=light
+DMC_CATALOGUE_ROWS_STORAGE=mmap
 EOF
-  done
+  fi
+  if [ ! -f "$PREFIX/config/ui.env" ]; then
+    printf '%s\n' '# Extra environment for the UI container (KEY=VALUE per line).' >"$PREFIX/config/ui.env"
+  fi
   # ONPREM_SEARCH_ONLY is account-free, so a clean install holds no secrets.
   # The file exists (empty, 0600) for sites that later need to add one.
   [ -f "$PREFIX/config/secrets.env" ] || (umask 077 && : >"$PREFIX/config/secrets.env")
