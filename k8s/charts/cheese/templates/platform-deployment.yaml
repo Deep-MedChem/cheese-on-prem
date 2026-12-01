@@ -18,7 +18,7 @@
 {{- if not (or $la.enabled $p.licence.existingSecret) -}}
 {{- fail "platform needs a licence: set licensingAgent.enabled=true (v1) or platform.licence.existingSecret (offline v0 file)" -}}
 {{- end -}}
-{{- $reserved := list "ENVIRONMENT" "ONPREM_SEARCH_ONLY" "LOCAL_LIBRARY_MANIFESTS_JSON" "MODEL_ROOT" "MODEL_MANIFEST_SHA256" "RELEASE_PUBLIC_KEY_B64" "CORS_ORIGINS" "DMC_LICENSE_FILE" "DMC_LICENSE_V1_FILE" "DMC_LICENSE" -}}
+{{- $reserved := list "ENVIRONMENT" "ONPREM_SEARCH_ONLY" "LOCAL_LIBRARY_MANIFESTS_JSON" "MODEL_ROOT" "MODEL_MANIFEST_SHA256" "RELEASE_PUBLIC_KEY_B64" "CORS_ORIGINS" "DMC_HOST_ID_FILE" "DMC_LICENSE_FILE" "DMC_LICENSE_V1_FILE" "DMC_LICENSE" -}}
 {{- range $p.extraEnv }}{{ if has .name $reserved }}{{ fail (printf "platform.extraEnv cannot set %s (part of the release contract)" .name) }}{{ end }}{{ end -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -134,6 +134,9 @@ spec:
         - name: platform
           image: {{ include "cheese.image" (list $root $p.image "dmc-platform-backend") | quote }}
           imagePullPolicy: {{ $p.image.pullPolicy }}
+          {{- if $root.Values.offline.enabled }}
+          args: ["serve"]
+          {{- end }}
           ports:
             - name: http
               containerPort: 8000
@@ -153,6 +156,10 @@ spec:
               value: {{ $model.manifest_sha256 | quote }}
             - name: RELEASE_PUBLIC_KEY_B64
               value: {{ include "cheese.releasePublicKey" $root | quote }}
+            {{- if $root.Values.offline.enabled }}
+            - name: DMC_HOST_ID_FILE
+              value: /licenses/host-id
+            {{- end }}
             {{- if $p.licence.existingSecret }}
             - name: DMC_LICENSE_FILE
               value: {{ printf "/licenses/v0/%s" $p.licence.key | quote }}
@@ -183,6 +190,11 @@ spec:
               mountPath: {{ printf "%s/models" $mount | quote }}
               subPath: models
               readOnly: true
+            {{- if $root.Values.offline.enabled }}
+            - name: host-id
+              mountPath: /licenses/host-id
+              readOnly: true
+            {{- end }}
             {{- if $la.enabled }}
             - name: {{ $stateVol }}
               mountPath: /licenses/agent
@@ -201,6 +213,10 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        {{- if $root.Values.offline.enabled }}
+        - name: host-id
+          hostPath: {path: /etc/machine-id, type: File}
+        {{- end }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ include "cheese.dataClaimName" $root }}

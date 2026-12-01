@@ -1,0 +1,8 @@
+# No pod in the namespace reaches anything; the chart then allows UI -> API and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cheese-default-deny-egress
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
