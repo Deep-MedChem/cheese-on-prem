@@ -27,12 +27,13 @@ tar -xzf cheese-k8s-2026.12.0.tar.gz && cd cheese-k8s-2026.12.0 && sha256sum -c 
 kubectl get nodes -L kubernetes.io/hostname
 cp site.example.yaml site.yaml                # registry, licensed node, libraries
 CHART=(cheese cheese-2026.12.0.tgz -n cheese -f values-offline.yaml -f site.yaml)
-KUBE_VERSION=$(kubectl version -o jsonpath='{.serverVersion.gitVersion}')
+KUBE_VERSION=$(kubectl version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')
 helm template "${CHART[@]}" --kube-version "$KUBE_VERSION" > rendered.yaml   # the data pins the import reads
 ```
 
 Every command below uses `CHART` and `rendered.yaml`. Render again whenever `site.yaml` or the
-chart changes. Memory sizing is in the release notes; set `platform.resources` in `site.yaml`.
+chart changes. Memory sizing is in the release notes; set `platform.resources` in `site.yaml`,
+with the memory request equal to the memory limit (the chart refuses to render otherwise).
 
 ## 2. Mirror the images
 
