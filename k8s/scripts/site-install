@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""Install or update CHEESE on a disconnected cluster, from the unpacked kit and site.yaml.
+
+  site-install identity --context C --namespace N      print the licence request for DeepMedChem
+  site-install deploy   --context C --namespace N      install or update, then verify
+      --license FILE [--replace-license]               first install, or renewal
+      --media NODE_DIR --core-digest sha256:HEX        import the selected data first
+      --data-present                                   the data was imported another way
+
+Repeat a command after any error. It deletes nothing. The namespace, data PVC, pull Secret
+and mirrored images come first: see quick-airgap.md. Needs kubectl, Helm and Python 3.9+.
+"""
+import argparse
+import base64
+import hashlib
+import json
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+
+KIT = Path(__file__).resolve().parent
+PIN = re.compile(r".*?/(releases/[^/]+/[^/]+|models/[0-9a-f]{64})/manifest\.json=[0-9a-f]{64}")
+STUCK = {"ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError", "CreateContainerError"}
+GRACE = 90  # seconds a Job may wait for scheduling or a mount
+
+
+class Failed(Exception):
+    pass
+
+
+def say(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def containers(pod):
+    status = pod.get("status", {})
+    return status.get("initContainerStatuses", []) + status.get("containerStatuses", [])
+
+
+def restarts(pod):
+    return sum(c["restartCount"] for c in containers(pod))
+
+
+def waiting(pod):
+    """[(container, reason, message)] for containers held up by more than an ordinary start."""
+    found = [(c["name"], c.get("state", {}).get("waiting") or {}) for c in containers(pod)]
+    return [(name, w["reason"], w.get("message", "")) for name, w in found
+            if w.get("reason") not in {None, "PodInitializing", "ContainerCreating"}]
+
+
+class Site:
+    def __init__(self, args):
+        charts = list(KIT.glob("cheese-[0-9]*.tgz"))
+        if len(charts) != 1:
+            raise Failed(f"{KIT} must hold one cheese-<version>.tgz; run this from the unpacked kit")
+        self.args = args
+        self.kubectl = ["kubectl", "--context", args.context, "-n", args.namespace]
+        self.helm = ["helm", "--kube-context", args.context, "-n", args.namespace]
+        self.chart = ["cheese", str(charts[0]), "-f", str(KIT / "values-offline.yaml"), "-f", str(args.site)]
+        self.version = charts[0].name[len("cheese-"):-len(".tgz")]
+
+    def run(self, command, stdin=None):  # secrets travel on stdin, never in command
+        done = subprocess.run(command, input=stdin, capture_output=True, text=True)
+        if done.returncode:
+            raise Failed(f"{command[0]}: {done.stderr.strip()}")
+        return done.stdout
+
+    def kube(self, *command, stdin=None):
+        return self.run(self.kubectl + list(command), stdin)
+
+    def get(self, *what):
+        """The object as JSON, or None when it does not exist."""
+        return json.loads(self.kube("get", *what, "--ignore-not-found", "-o", "json") or "null")
+
+    def items(self, *what):
+        return (self.get(*what) or {}).get("items", [])
+
+    def render(self, template=None, *sets):
+        only = ["--show-only", f"templates/{template}.yaml"] if template else []
+        values = [a for s in sets for a in ("--set-string", s)]
+        return self.run(self.helm + ["template", "--kube-version", self.kube_version] + self.chart + values + only)
+
+    def preflight(self):
+        """Read the site facts from the render, then check what the site admin supplies."""
+        self.kube_version = json.loads(self.kube("version", "-o", "json"))["serverVersion"]["gitVersion"]
+        self.rendered = self.render()
+        deployment = json.loads(self.kube("create", "--dry-run=client", "-o", "json", "-f", "-",
+                                          stdin=self.render("platform-deployment")))
+        spec = deployment["spec"]["template"]["spec"]
+        volumes = {v["name"]: v for v in spec["volumes"]}
+        self.pins = self.pins_of(deployment)
+        self.node = spec["nodeSelector"]["kubernetes.io/hostname"]
+        self.license = volumes["licence-v0"]["secret"]["secretName"]
+        self.key = volumes["licence-v0"]["secret"]["items"][0]["key"]
+        claim = volumes["data"]["persistentVolumeClaim"]["claimName"]
+        if not self.get("pvc", claim):
+            raise Failed(f"no PVC {claim} in namespace {self.args.namespace}")
+        for pull in spec.get("imagePullSecrets", []):
+            if (self.get("secret", pull["name"]) or {}).get("type") != "kubernetes.io/dockerconfigjson":
+                raise Failed(f"no registry credential Secret {pull['name']} in namespace {self.args.namespace}")
+        if not any(not p["spec"]["podSelector"] and "Egress" in p["spec"].get("policyTypes", [])
+                   and not p["spec"].get("egress") for p in self.items("networkpolicy")):
+            raise Failed("no default-deny egress NetworkPolicy (default-deny-egress.yaml) in the namespace")
+
+    @staticmethod
+    def pins_of(deployment):
+        pod = deployment["spec"]["template"]["spec"]
+        args = [a for c in pod.get("initContainers", []) if c["name"] == "wait-for-data" for a in c["args"]]
+        return {m[1]: m[0] for m in map(PIN.fullmatch, args) if m}
+
+    def libraries(self):
+        return [f"{p[1]}={p[2]}" for p in (f.split("/") for f in self.pins) if p[0] == "releases"]
+
+    # Jobs
+
+    def blocked(self, job, pods, late):
+        """Why the Job cannot start, or None while it still may."""
+        for pod in pods:
+            for _, reason, message in waiting(pod):
+                if reason in STUCK:
+                    return f"{reason}: {message}"
+        for name in [job] + [p["metadata"]["name"] for p in pods]:
+            for event in self.items("events", "--field-selector", f"involvedObject.name={name},type=Warning"):
+                if event["reason"] == "FailedCreate" or late and event["reason"] in {"FailedMount", "FailedScheduling"}:
+                    return f"{event['reason']}: {event['message']}"
+        return None
+
+    def wait_job(self, name, ours, show=True):
+        """Return when the Job completed; fail as soon as it cannot."""
+        begun, followed = time.monotonic(), False
+        while True:
+            job = self.get("job", name) or {}
+            done = {c["type"]: c for c in job.get("status", {}).get("conditions", []) if c["status"] == "True"}
+            if "Complete" in done:
+                if show and not followed:
+                    subprocess.run(self.kubectl + ["logs", f"job/{name}"], stdout=sys.stderr)
+                return
+            failed = done.get("Failed") or done.get("FailureTarget")
+            if failed or not job:
+                if not followed:
+                    subprocess.run(self.kubectl + ["logs", f"job/{name}", "--tail=20"], stdout=sys.stderr)
+                raise Failed(f"Job {name} failed: {failed.get('message', '') if failed else 'it was deleted'}")
+            pods = self.items("pods", "-l", f"batch.kubernetes.io/job-name={name}")
+            if any(p["status"].get("phase") == "Running" for p in pods) and not followed and show:
+                followed = True
+                subprocess.run(self.kubectl + ["logs", "-f", f"job/{name}"], stdout=sys.stderr)
+            elif not any(p["status"].get("phase") in {"Running", "Succeeded", "Failed"} for p in pods):
+                problem = self.blocked(name, pods, time.monotonic() - begun > GRACE)
+                if problem:
+                    if ours:  # never started: end it, so it cannot start behind a retry
+                        self.kube("patch", "job", name, "--type=merge", "-p", '{"spec":{"activeDeadlineSeconds":1}}')
+                    raise Failed(f"Job {name} cannot start: {problem}")
+            time.sleep(2)
+
+    def job(self, template, *sets, show=True):
+        name = self.kube("create", "-o", "name", "-f", "-", stdin=self.render(template, *sets)).strip().split("/")[1]
+        say(f"Job {name} created")
+        self.wait_job(name, True, show)
+        return name
+
+    def identity(self):
+        self.preflight()
+        name = self.job("offline-identity", "offline.identityProbe=true", show=False)
+        print(f"CHEESE {self.version} licence request\nnode: {self.node}\nlibraries: {' '.join(self.libraries())}")
+        print("identity: " + self.kube("logs", f"job/{name}").strip())
+
+    # Deploy
+
+    def check_license(self):
+        """None, or the function that stores the licence file. Writes nothing."""
+        secret = self.get("secret", self.license)
+        current = ((secret or {}).get("data") or {}).get(self.key)
+        if not self.args.license:
+            if not current:
+                raise Failed(f"no {self.key} in Secret {self.license}: add --license FILE")
+            return None
+        raw = self.args.license.read_bytes()
+        try:
+            known = {"ID", "signature"} <= set(json.loads(raw))
+        except (ValueError, TypeError):
+            known = False
+        if not known:
+            raise Failed(f"{self.args.license} is not the licence file DeepMedChem returned")
+        data = {self.key: base64.b64encode(raw).decode()}
+        if secret is None:
+            body = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": self.license}, "data": data}
+            return lambda: self.kube("create", "-f", "-", stdin=json.dumps(body))
+        if current == data[self.key]:
+            return None
+        if current and not self.args.replace_license:
+            raise Failed(f"Secret {self.license} holds a different licence: add --replace-license to replace it")
+        # Other keys stay. The annotation is a copy of the old licence, if kubectl apply made the Secret.
+        body = {"data": data, "metadata": {"annotations": {"kubectl.kubernetes.io/last-applied-configuration": None}}}
+        return lambda: self.kube("patch", "secret", self.license, "--type=merge", "--patch-file=/dev/stdin",
+                                 stdin=json.dumps(body))
+
+    def check_data(self):
+        if self.args.media or self.args.data_present:
+            return
+        live = self.get("deployment", "cheese-platform")
+        ready = live and live.get("status", {}).get("availableReplicas")
+        if not (ready and self.pins.items() <= self.pins_of(live).items()):
+            raise Failed("the running release does not prove this data is on the volume: "
+                         "add --media and --core-digest, or --data-present if it was imported another way")
+
+    def import_data(self):
+        for job in self.items("jobs", "-l", "app.kubernetes.io/component=cheese-offline-import"):
+            if job.get("status", {}).get("active"):
+                say(f"waiting for the running import {job['metadata']['name']}")
+                try:
+                    self.wait_job(job["metadata"]["name"], False)
+                except Failed as error:
+                    if "cannot start" in str(error):
+                        raise
+                    say(str(error))
+        files = {"import-offline-data": (KIT / "import-offline-data").read_text(), "rendered.yaml": self.rendered}
+        checksum = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+        config = "cheese-import-" + checksum[:24]
+        body = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": config},
+                "immutable": True, "data": files}
+        self.kube("apply", "--server-side", "--field-manager=site-install", "-f", "-", stdin=json.dumps(body))
+        self.job("offline-import", f"offline.importConfigMap={config}", f"offline.importMedia={self.args.media}",
+                 f"offline.trustedDigest={self.args.core_digest}")
+
+    def pods(self, component=""):
+        label = "app.kubernetes.io/instance=cheese,app.kubernetes.io/name=cheese"
+        found = self.items("pods", "-l", label + (f",app.kubernetes.io/component={component}" if component else ""))
+        return [p for p in found if "deletionTimestamp" not in p["metadata"]]
+
+    def restart_for_license(self):
+        """Pods read the licence at start: restart one that is older than the Secret's last write."""
+        if self.args.license:
+            secret = self.get("secret", self.license, "--show-managed-fields")
+            written = max(f["time"] for f in secret["metadata"]["managedFields"])
+            if any(p["metadata"]["creationTimestamp"] <= written for p in self.pods("platform")):
+                say("restarting the API with the new licence")
+                self.kube("rollout", "restart", "deployment/cheese-platform")
+
+    def upgrade(self):
+        before = {p["metadata"]["uid"]: p for p in self.pods()}
+        command = self.helm + ["upgrade", "--install", "--reset-values", "--wait", "--timeout", self.args.timeout]
+        helm, shown, problem, polls = subprocess.Popen(command + self.chart, stdout=sys.stderr), None, None, {}
+        try:
+            while helm.poll() is None and not problem:
+                time.sleep(5)
+                try:
+                    pods = self.pods()
+                except Failed:
+                    continue  # an API blip must not end the rollout
+                lines = []
+                for pod in pods:
+                    uid, name = pod["metadata"]["uid"], pod["metadata"]["name"]
+                    old = before.get(uid)
+                    lines += [f"  {name} {container}: {reason}" for container, reason, _ in waiting(pod)]
+                    if not old and any(reason in STUCK for _, reason, _ in waiting(pod)):
+                        problem = name, "cannot start"
+                    if restarts(pod) - (restarts(old) if old else 0) >= 2:
+                        problem = name, "keeps restarting"
+                    if any(c["name"] == "wait-for-data" and "running" in c["state"] for c in containers(pod)):
+                        polls[uid] = polls.get(uid, 0) + 1
+                        if polls[uid] > 6:
+                            problem = name, "finds no data: import it with --media and --core-digest"
+                if lines and lines != shown:
+                    shown = lines
+                    say("\n".join(lines))
+            if problem and helm.poll() is None:
+                helm.send_signal(signal.SIGINT)  # Helm records the revision as failed; a retry continues from it
+        finally:
+            helm.wait()
+        if helm.returncode:
+            if problem:
+                subprocess.run(self.kubectl + ["logs", problem[0], "--all-containers", "--tail=15"],
+                               stdout=sys.stderr, stderr=subprocess.DEVNULL)
+            why = f": {problem[0]} {problem[1]}" if problem else ""
+            raise Failed(f"helm upgrade did not finish{why}. Fix the cause and repeat the command")
+
+    def verify(self):
+        say(self.kube("exec", "deployment/cheese-platform", "-c", "platform", "--", "python", "-c",
+                      "import entrypoint; entrypoint.main()", "verify-license").strip())
+        forward = subprocess.Popen(self.kubectl + ["port-forward", "svc/cheese-platform-ui", ":3000"],
+                                   stdout=subprocess.PIPE, text=True)
+        try:
+            port = re.match(r"Forwarding from 127\.0\.0\.1:(\d+)", forward.stdout.readline())
+            if not port:
+                raise Failed("kubectl port-forward to the UI failed")
+            check = [sys.executable, str(KIT / "verify-site"), f"http://127.0.0.1:{port[1]}"]
+            if subprocess.run(check + self.libraries()).returncode:
+                raise Failed("CHEESE is installed, but verify-site failed")
+        finally:
+            forward.terminate()
+            forward.wait()
+
+    def deploy(self):
+        self.preflight()
+        history = json.loads(self.run(self.helm + ["list", "--all", "--filter", "^cheese$", "-o", "json"]))
+        if history and history[0]["status"].startswith("pending-"):
+            raise Failed(f"Helm revision {history[0]['revision']} is {history[0]['status']}: another deploy is running, or was "
+                         "killed. If none is running, see quick-airgap.md, Interrupted deploy")
+        self.check_data()
+        store = self.check_license()
+        if self.args.media:
+            self.import_data()
+        if store:
+            store()
+            say(f"licence stored in Secret {self.license}")
+        self.restart_for_license()
+        self.upgrade()
+        self.verify()
+        say(f"CHEESE {self.version} is installed and verified")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=["identity", "deploy"])
+    parser.add_argument("--context", required=True, help="kubectl context")
+    parser.add_argument("--namespace", required=True)
+    parser.add_argument("--site", type=Path, default=KIT / "site.yaml", help="default: site.yaml in the kit")
+    parser.add_argument("--license", type=Path, help="licence file")
+    parser.add_argument("--replace-license", action="store_true")
+    parser.add_argument("--media", help="extracted core bundle: a folder on the licensed node")
+    parser.add_argument("--core-digest", help="sha256 of its SHA256SUMS, from the delivery entry")
+    parser.add_argument("--data-present", action="store_true")
+    parser.add_argument("--timeout", default="2h", help="rollout limit (default: 2h)")
+    args = parser.parse_args()
+    if bool(args.media) != bool(args.core_digest) or args.media and args.data_present:
+        parser.error("use --media with --core-digest, or --data-present")
+    if args.media:
+        args.core_digest = "sha256:" + args.core_digest.removeprefix("sha256:")
+        if not re.fullmatch(r"(/[\w.-]+)+", args.media) or not re.fullmatch(r"sha256:[0-9a-f]{64}", args.core_digest):
+            parser.error("--media is an absolute node path; --core-digest is sha256:<64 hex>")
+    getattr(Site(args), args.command)()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Failed, OSError) as error:
+        sys.exit(f"ERROR: {error}")
+    except KeyboardInterrupt:
+        sys.exit("Interrupted. A running import Job continues; repeat the command to wait for it.")

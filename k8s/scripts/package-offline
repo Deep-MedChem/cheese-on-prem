@@ -18,10 +18,10 @@ cp "$1" "$work/chart/release.yaml"
 "${HELM:-helm}" package "$work/chart" --version "$version" --app-version "$version" --destination "$out" >/dev/null
 cp "$1" "$out/release.yaml"
 cp "$k8s/charts/cheese/values-offline.yaml" "$k8s/manifests/offline/"*.yaml "$out/"
-cp "$k8s/scripts/"{import-offline-data,transfer-images,verify-site,support-bundle} "$out/"
-cp "$k8s/docs/airgap.md" "$k8s/docs/support.md" "$out/"
+cp "$k8s/scripts/"{site-install,import-offline-data,transfer-images,verify-site,support-bundle} "$out/"
+cp "$k8s/docs/"{quick-airgap,airgap,support}.md "$out/"
 # The packaged chart must render for the example site before it ships.
-"${HELM:-helm}" template cheese "$out/cheese-$version.tgz" -n cheese \
+"${HELM:-helm}" template cheese "$out/cheese-$version.tgz" -n cheese --kube-version 1.28.0 \
   -f "$out/values-offline.yaml" -f "$out/site.example.yaml" >/dev/null
 (cd "$out" && sha256sum -- * >"$work/sums" && mv "$work/sums" SHA256SUMS)
 tar -C "$work" -czf "$2/$name.tar.gz" "$name"
