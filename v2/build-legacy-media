@@ -69,10 +69,12 @@ done <<<"$rows"
 # The image contains the customer embedding/property checkpoints. No registry
 # login or model download is needed at the installation site.
 if ! docker image inspect "$image" >/dev/null 2>&1; then docker pull "$image" >&2; fi
-image_id=$(docker image inspect --format '{{.Id}}' "$image")
-[[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid Docker image ID"
-printf 'IMAGE_REF=%s\nIMAGE_ID=%s\n' "$image" "$image_id" >"$stage/engine.env"
-docker save -o "$stage/engine.tar" "$image_id"
+# shellcheck source=scripts/_v2-images
+source "$repo/scripts/_v2-images"
+tag=$(archive_tag legacy "$image")
+docker save -o "$stage/engine.tar" "$tag"
+image_id=$(archive_config "$stage/engine.tar" "$repo/v2/archive-image-config.py" "$tag")
+printf 'IMAGE_REF=%s\nIMAGE_ID=%s\nARCHIVE_TAG=%s\n' "$image" "$image_id" "$tag" >"$stage/engine.env"
 if [[ -n "$inventory" ]]; then
   cp "$inventory"/{source.json,indexes.s3.tsv.gz} "$stage/"
   # Ensure the inventory has exactly these rows (in either order). An

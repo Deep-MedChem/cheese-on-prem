@@ -551,19 +551,39 @@ stage_tree() {
 }
 
 load_images() {
-  local dir="$1" short="${BUNDLE[DIGEST]:0:12}" role id
-  if docker image inspect "${BUNDLE[BACKEND_IMAGE_ID]}" >/dev/null 2>&1 \
-      && docker image inspect "${BUNDLE[UI_IMAGE_ID]}" >/dev/null 2>&1; then
-    log "Images already present in Docker; skipping load."
-  else
-    log "Loading images (docker load)..."
-    docker load -i "$dir/images/images.tar" >/dev/null
-  fi
+  local dir="$1" short="${BUNDLE[DIGEST]:0:12}" role id ref local_id
+  local -A refs=()
+  local need_load=0
   for role in BACKEND UI; do
     id="${BUNDLE[${role}_IMAGE_ID]}"
-    [ "$(docker image inspect --format '{{.Id}}' "$id" 2>/dev/null)" = "$id" ] \
-      || die "image ${role,,} $id is not present after docker load; images.tar does not match bundle.env"
-    docker tag "$id" "cheese-v2/${role,,}:$short"
+    ref="${BUNDLE[${role}_ARCHIVE_TAG]:-$id}"
+    refs[$role]="$ref"
+    local_id=$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null) || local_id=""
+    if [[ -z "$local_id" || ( "$local_id" != "$id" && "${local_id#sha256:}" != "${ref##*:}" ) ]]; then
+      need_load=1
+    fi
+  done
+  if [[ "$need_load" = 1 ]]; then
+    log "Loading images (docker load)..."
+    docker load -i "$dir/images/images.tar" >/dev/null
+  else
+    log "Images already present in Docker; skipping load."
+  fi
+  # The incoming bundle may come from before the portable transfer tags.
+  for role in BACKEND UI; do
+    id="${BUNDLE[${role}_IMAGE_ID]}"
+    ref="${refs[$role]}"
+    if [[ -n "${BUNDLE[${role}_ARCHIVE_TAG]:-}" ]]; then
+      # shellcheck source=scripts/_v2-images
+      source "$dir/cli/scripts/_v2-images"
+      local_id=$(verified_image_id "$ref" "$id" "$dir/cli/v2/archive-image-config.py" "${refs[BACKEND]}") \
+        || die "image ${role,,} does not match the archive config $id"
+    else
+      local_id=$(docker image inspect --format '{{.Id}}' "$id" 2>/dev/null) || local_id=""
+      [[ "$local_id" = "$id" ]] || die "image ${role,,} $id not present after docker load"
+    fi
+    docker tag "$local_id" "cheese-v2/${role,,}:$short"
+    if [[ "$role" = BACKEND ]]; then BACKEND_LOCAL_ID=$local_id; fi
   done
 }
 
@@ -581,7 +601,7 @@ preflight_signatures() {
   docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges:true \
     -v "$dir/payload:/payload:ro" \
     -e RELEASE_PUBLIC_KEY_B64="$(tr -d '[:space:]' <"$dir/payload/release-public-key.txt")" \
-    --entrypoint python "${BUNDLE[BACKEND_IMAGE_ID]}" -I - "${manifests[@]}" \
+    --entrypoint python "$BACKEND_LOCAL_ID" -I - "${manifests[@]}" \
     <"$dir/cli/v2/verify-releases.py" || status=$?
   [ "$status" = 0 ] || die "release signature pre-check failed; nothing was changed"
 }

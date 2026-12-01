@@ -661,6 +661,24 @@ class OfflineBundleTest(unittest.TestCase):
         self.install(bundle, digest)
         self.assertFalse([c for c in self.docker_calls() if c[0] == "load"])
 
+    def test_cross_store_transfer_uses_archive_config_and_receiving_daemon_id(self):
+        manifest_backend = "sha256:" + "5" * 64
+        manifest_ui = "sha256:" + "6" * 64
+        self.docker_state(images={"dmc/backend:test": manifest_backend, "dmc/ui:test": manifest_ui},
+                          image_meta={manifest_backend: {"config_id": BACKEND_ID}, manifest_ui: {"config_id": UI_ID}})
+        bundle, digest = self.build(self.payload())
+        self.assertEqual(json.loads((bundle / "bundle.json").read_text())["images"]["backend"]["image_id"], BACKEND_ID)
+        # One role imports by config ID; the other gets a fresh manifest ID.
+        new_manifest = "sha256:" + "7" * 64
+        self.docker_state(images={}, import_ids={UI_ID: new_manifest})
+        self.install(bundle, digest)
+        images = self.docker_state()["images"]
+        short = digest[7:19]
+        self.assertEqual(images[f"cheese-v2/backend:{short}"], BACKEND_ID)
+        self.assertEqual(images[f"cheese-v2/ui:{short}"], new_manifest)
+        self.assertTrue(any(c[0] == "save" and "-o" not in c for c in self.docker_calls()))
+        self.assertIn(BACKEND_ID, next(c for c in self.docker_calls() if c[0] == "run"))
+
     def test_install_loads_images_when_missing(self):
         bundle, digest = self.build(self.payload())
         self.docker_state(images={})
