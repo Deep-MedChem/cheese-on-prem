@@ -8,10 +8,12 @@ services:
     image: ${CHEESE_V2_LEGACY_IMAGE:?}
     pull_policy: never
     restart: unless-stopped
+    user: "10001:10001"
     networks: [legacy]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
+      HOME: /tmp
       DATA_ROOT: ""
       CONFIG_FILE: /engine.yaml
       CHEESE_LICENSE_FILE: /site-license.json

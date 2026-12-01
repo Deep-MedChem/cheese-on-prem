@@ -419,7 +419,7 @@ cheese v2 legacy-enable --bundle /media/cheese/legacy-control --indexes /mnt/che
 cheese v2 start
 ```
 
-Activation verifies the complete selected index set before loading the engine image. The operator can remove the control media after activation. Keep the index volume mounted and grant the image's process read access to it and the site licence. The engine is available only on an isolated Docker network shared with the UI. Its clustered API supports Morgan, shape and ESP similarity. Its catalog excludes substructure search and property filters.
+Activation verifies the complete selected index set before loading the engine image. The operator can remove the control media after activation. Keep the index volume mounted and grant UID 10001 read access to it and the site licence. The engine is available only on an isolated Docker network shared with the UI. Its clustered API supports Morgan, shape and ESP similarity. Its catalog excludes substructure search and property filters.
 
 Give users the **site URL** shown by `cheese v2 start` (default `http://127.0.0.1:18780`, or its internal HTTPS origin). This origin exposes `/api/v2/catalog` for installed V2 libraries and `/api/legacy/catalog` for installed clustered libraries. When the legacy service is enabled, `POST /api/legacy/search` accepts a single `database_id`, `query_smiles`, `mode` (`morgan`, `shape` or `esp`) and `limit` (1–200). A compatible Python SDK discovers these from the site URL. Port 18781 is the direct V2 backend and serves the 14 baseline catalogs for the reference profile.
 

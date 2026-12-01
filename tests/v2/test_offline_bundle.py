@@ -302,6 +302,7 @@ class OfflineBundleTest(unittest.TestCase):
         ])
         config = json.loads(rendered)
         db = config["services"]["legacy-db"]
+        self.assertEqual(db["user"], "10001:10001")
         self.assertEqual(set(db["networks"]), {"legacy"})
         self.assertTrue(config["networks"]["legacy"]["internal"])
         self.assertNotIn("ports", db)
