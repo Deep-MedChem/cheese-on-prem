@@ -3,10 +3,7 @@
 The search API runs on one node, which the licence is bound to. Nodes pull only from your
 registry, and no CHEESE pod needs the internet.
 
-You receive one 1Password entry. It holds the AWS download key, the sha256 of the Kubernetes
-package and of `release.yaml`, the trusted digest of the core bundle, the bundle download
-details and, after step 5, the licence file. Read digests from that entry, never from the media they check. For 2026.12.0
-the core digest is `sha256:54c81bdc8b68cb07a0b210f843525475251e834f116ef274c16df87ceb4b1164`.
+DeepMedChem supplies the selected library and model media, two private OCI image layouts, and a Kubernetes kit. One customer handoff item holds the transfer location, database releases, independent checksums for the kit, chart, release file and core manifest, and the node-bound licence when issued. Your Artifactory credentials and cluster credentials stay with your team.
 
 | Host | Needs |
 |---|---|
@@ -20,7 +17,7 @@ connected host, then `python3 -m venv ~/cheese-venv && . ~/cheese-venv/bin/activ
 
 The namespace must admit `hostPath` volumes: the API mounts the node's `/etc/machine-id`
 read-only, and the import Job the media folder. Pod Security `baseline` and `restricted`
-refuse both, so label the namespace `privileged` or grant your policy engine's exemption.
+refuse both. Have the cluster administrator approve narrowly scoped access for the designated worker and paths. The application containers themselves run unprivileged. The host-mounted import Job is optional when storage administrators can populate the PVC directly.
 
 ## 1. Check the package and write your values
 
@@ -38,7 +35,7 @@ chart changes. Memory sizing is in the release notes; set `platform.resources` i
 
 ## 2. Mirror the images
 
-On the connected host, with the role profile from the [README](https://github.com/Deep-MedChem/cheese-on-prem/blob/main/k8s/README.md#your-aws-profile):
+DeepMedChem normally exports the OCI layouts on its connected staging host. If the layouts arrived with the media, go directly to the import command. For a vendor-side export, use the authorized read-only ECR profile:
 
 ```bash
 aws ecr get-login-password --profile dmch-cheese --region us-east-1 \
@@ -52,7 +49,7 @@ digest and fails unless the registry serves the release digest; repeat it after 
 `images/` and the core bundle in. On the site host:
 
 ```bash
-crane auth login registry.example.com -u <user> --password-stdin
+crane auth login registry.example.com -u <site-push-user> --password-stdin < /private/push-token
 ./transfer-images import --registry registry.example.com/cheese \
   --release release.yaml --release-sha256 <release.yaml sha256> --media images
 ```
@@ -71,10 +68,11 @@ server = "https://registry.example.com"
 
 ```bash
 kubectl create namespace cheese
-kubectl label namespace cheese pod-security.kubernetes.io/enforce=privileged
 kubectl -n cheese apply -f default-deny-egress.yaml
-kubectl -n cheese create secret docker-registry cheese-registry \
-  --docker-server=registry.example.com --docker-username=<user> --docker-password="$(cat password-file)"
+# Use a dedicated Docker config containing only the site's read-only robot credential.
+kubectl -n cheese create secret generic cheese-registry --type=kubernetes.io/dockerconfigjson \
+  --from-file=.dockerconfigjson=/private/site-pull-config.json
+cp data-pvc.example.yaml data-pvc.yaml        # edit storageClassName and size before applying
 kubectl -n cheese apply -f data-pvc.yaml      # your edited data-pvc.example.yaml
 ```
 
@@ -138,15 +136,15 @@ libraries load. A replaced or reinstalled node has a new identity: change `nodeS
 ## 6. Install and verify
 
 ```bash
-helm install "${CHART[@]}" --timeout 2h
+helm install "${CHART[@]}" --wait --timeout 2h
 kubectl -n cheese rollout status deploy/cheese-platform --timeout=2h
 kubectl -n cheese exec deploy/cheese-platform -c platform -- \
   python -c "import entrypoint; entrypoint.main()" verify-license
 kubectl -n cheese port-forward svc/cheese-platform-ui 3000:3000 &   # http://127.0.0.1:3000
 ./verify-site http://127.0.0.1:3000 mcule-aa-in-stock=2026-08-01.2 vast-2026-h2=2026-h2.3   # your libraries
-# must time out; if it connects, the network plugin does not enforce NetworkPolicy
+# Expect a timeout or refusal; use a test endpoint known to be reachable from an unrestricted control pod.
 kubectl -n cheese exec deploy/cheese-platform -c platform -- python -c \
-  "import socket; socket.create_connection(('1.1.1.1', 443), 4)"
+  "import socket; socket.create_connection(('<site-test-endpoint-IP>', 443), 4)"
 ```
 
 The API has no egress. The UI reaches the API and cluster DNS; configure cluster DNS not to
@@ -164,9 +162,9 @@ networkPolicy:
 
 1. Check and unpack the new package. Copy `site.yaml` into it and set `CHART` again (step 1).
 2. Repeat steps 2 and 4. New folders appear beside the old ones, which keep serving.
-3. `helm upgrade "${CHART[@]}" --timeout 2h`, then verify as in step 6.
+3. `helm upgrade "${CHART[@]}" --wait --timeout 2h`, then verify as in step 6.
 
-Helm alone selects the version: `helm rollback cheese <revision> -n cheese --timeout 2h` returns
+Helm alone selects the version: `helm rollback cheese <revision> -n cheese --wait --timeout 2h` returns
 to the previous images and data. Keep the previous release's folders and images until you no
 longer need it; nothing deletes them. Adding a library is the same without step 1.
 
