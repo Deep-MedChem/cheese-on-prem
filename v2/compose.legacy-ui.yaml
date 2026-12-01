@@ -1,0 +1,10 @@
+# Optional connection to the separately installed Classic search engine.
+services:
+  ui:
+    networks: [internal, legacy]
+    environment:
+      CHEESE_LEGACY_DATABASE_URL: http://legacy-db:8001
+networks:
+  legacy:
+    external: true
+    name: ${CHEESE_V2_LEGACY_NETWORK:?}

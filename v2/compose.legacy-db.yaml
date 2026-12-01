@@ -1,0 +1,10 @@
+# Apply to docker-compose.yml in the Classic installation. Start only db.
+services:
+  db:
+    networks:
+      legacy:
+        aliases: [legacy-db]
+networks:
+  legacy:
+    external: true
+    name: ${CHEESE_V2_LEGACY_NETWORK:?}

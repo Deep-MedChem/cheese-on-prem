@@ -1,0 +1,22 @@
+# Rows describe a site selection. Emit classic_id and asset_id for one runtime.
+# Parse the entire file even when the caller only wants one family.
+library_profile_rows() {
+  local profile="$1" runtime="$2"
+  [ -f "$profile" ] || { echo "Library profile not found: $profile" >&2; return 1; }
+  LC_ALL=C awk -F '\t' -v runtime="$runtime" -v profile="$profile" '
+    /^[[:space:]]*(#|$)/ { next }
+    function invalid(reason) {
+      print profile ":" FNR ": " reason > "/dev/stderr"
+      exit 1
+    }
+    function valid_id(s) { return s ~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/ && length(s) <= 128 }
+    {
+      if (NF != 3 || ($1 != "synthon" && $1 != "in_stock" && $1 != "legacy_clustered"))
+        invalid("expected family, classic_id and asset_id separated by tabs")
+      if (!valid_id($2) || !valid_id($3)) invalid("invalid database identifier")
+      engine = ($1 == "legacy_clustered" ? "classic" : "v2")
+      if (classic[$2]++ || assets[engine, $3]++) invalid("duplicate library: " $2 " / " $3)
+      if (runtime == engine) print $2 "\t" $3
+    }
+  ' < "$profile"
+}

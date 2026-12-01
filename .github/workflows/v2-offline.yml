@@ -7,6 +7,9 @@ on:
   push:
     paths:
       - "v2/**"
+      - "config/cheese-dev-libraries.tsv"
+      - "scripts/_library-profile"
+      - "scripts/download-dbs"
       - "scripts/cheese"
       - "scripts/cheese-v2"
       - "tests/v2/**"
@@ -14,6 +17,9 @@ on:
   pull_request:
     paths:
       - "v2/**"
+      - "config/cheese-dev-libraries.tsv"
+      - "scripts/_library-profile"
+      - "scripts/download-dbs"
       - "scripts/cheese"
       - "scripts/cheese-v2"
       - "tests/v2/**"
@@ -24,6 +30,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: shellcheck scripts/cheese-v2 v2/build-offline-bundle v2/install.sh
+        run: shellcheck -x scripts/cheese-v2 v2/build-offline-bundle v2/install.sh
       - name: unit tests
         run: python3 -m unittest discover -s tests/v2 -v
