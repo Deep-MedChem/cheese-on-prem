@@ -18,6 +18,7 @@ show_help() {
   echo "Options:"
   echo "  --dest FOLDER        Destination folder for the databases (required)"
   echo "  --all                Download every available database (several TB)"
+  echo "  --library-profile FILE Select only legacy_clustered rows in the site profile"
   echo "  --transfers N        Parallel transfers per database (default: 8)"
   echo "  --dry-run            Show what would be downloaded, transfer nothing"
   echo "  --yes                Don't prompt, even if disk space looks short"
@@ -86,6 +87,7 @@ transfers=8
 dryrun=false
 assume_yes=false
 want_all=false
+profile=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dest)
@@ -95,6 +97,7 @@ while [[ $# -gt 0 ]]; do
       [ -z "$2" ] && { echo "--transfers needs a number."; exit 1; }
       transfers="$2"; shift 2 ;;
     --all) want_all=true; shift ;;
+    --library-profile) profile="${2:?--library-profile needs a file}"; shift 2 ;;
     --dry-run|--dryrun) dryrun=true; shift ;;
     --yes|-y) assume_yes=true; shift ;;
     -h|--help) show_help ;;
@@ -103,6 +106,24 @@ while [[ $# -gt 0 ]]; do
 done
 
 [ -z "$dest" ] && { echo "Destination folder is required (use --dest)."; show_help; }
+
+selected=()
+if [ -n "$profile" ]; then
+  [ "$want_all" = false ] || { echo "--all and --library-profile are mutually exclusive." >&2; exit 1; }
+  source "$(dirname "$(readlink -f "$0")")/_library-profile"
+  rows="$(library_profile_rows "$profile" classic)" || exit 1
+  if [ -z "$rows" ]; then
+    echo "No legacy clustered databases selected. No download needed."
+    exit 0
+  fi
+  while IFS=$'\t' read -r canonical folder; do
+    if ! _db_catalog_field "$folder" 1 >/dev/null || [ "$(canonical_db_name "$folder")" != "$canonical" ]; then
+      echo "Unknown Classic database or folder in $profile: $canonical / $folder" >&2
+      exit 1
+    fi
+    selected+=("$folder")
+  done <<< "$rows"
+fi
 
 # Feeds max_concurrent_requests in the generated aws profile (see _db-common).
 export DB_TRANSFERS="$transfers"
@@ -116,11 +137,12 @@ fi
 
 # Verify the credentials actually open the bucket, and fail fast with a targeted
 # message if not.
-db_ping || exit 1
+db_ping "${selected[0]:-}" || exit 1
 
-# Build the list of databases to download.
-selected=()
-if [ "$want_all" = true ]; then
+# A profile carries its own explicit selection, independent of classic site defaults.
+if [ -n "$profile" ]; then
+  echo "Using ${#selected[@]} legacy clustered databases from $profile"
+elif [ "$want_all" = true ]; then
   echo "--all: downloading every available database."
   listing=$(list_db_dirs) || exit 1
   [ -z "$listing" ] && { echo "No databases listed in the catalog." >&2; exit 1; }
@@ -244,7 +266,7 @@ for db in "${selected[@]}"; do
     echo "Existing data detected — resuming download (already-fetched files are skipped)."
   fi
   out=""
-  if ! out=$(aws_db s3 sync "$(db_s3_uri "$db")" "$dest_in_runner/$db" "${sync_opts[@]}" 2>&1 | tee /dev/stderr); then
+  if ! out=$(set -o pipefail; aws_db s3 sync "$(db_s3_uri "$db")" "$dest_in_runner/$db" "${sync_opts[@]}" 2>&1 | tee /dev/stderr); then
     echo "FAILED: $db" >&2
     db_explain_error "$out"
     failed+=("$db")

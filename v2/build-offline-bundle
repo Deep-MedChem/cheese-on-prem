@@ -3,6 +3,7 @@
 #
 #   v2/build-offline-bundle --backend-image REF --ui-image REF --payload DIR --output DIR
 #                           [--sdk-wheelhouse DIR] [--bundle-version LABEL] [--archive] [--hardlink]
+#                           [--library-profile FILE]
 #
 # --ui-image is a local image or a registry image pinned by digest
 # (<repository>@sha256:<hex>), pulled if absent; docker login to the registry first.
@@ -28,13 +29,14 @@ log() { printf '%s\n' "$*" >&2; }
 
 usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
-BACKEND_REF="" UI_REF="" PAYLOAD="" OUTPUT="" SDK="" VERSION="" ARCHIVE=0 HARDLINK=0
+BACKEND_REF="" UI_REF="" PAYLOAD="" OUTPUT="" PROFILE="" SDK="" VERSION="" ARCHIVE=0 HARDLINK=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --backend-image) BACKEND_REF="${2:?}"; shift 2 ;;
     --ui-image) UI_REF="${2:?}"; shift 2 ;;
     --payload) PAYLOAD="${2:?}"; shift 2 ;;
     --output) OUTPUT="${2:?}"; shift 2 ;;
+    --library-profile) PROFILE="${2:?}"; shift 2 ;;
     --sdk-wheelhouse) SDK="${2:?}"; shift 2 ;;
     --bundle-version) VERSION="${2:?}"; shift 2 ;;
     --archive) ARCHIVE=1; shift ;;
@@ -70,7 +72,25 @@ key_hex="$(printf '%s' "$key" | base64 -d 2>/dev/null | od -An -tx1 | tr -d ' \n
 [ -f "$PAYLOAD/models/manifest.json" ] || die "missing $PAYLOAD/models/manifest.json"
 [ -d "$PAYLOAD/releases" ] || die "missing $PAYLOAD/releases"
 releases=()
-for db_dir in "$PAYLOAD"/releases/*/; do
+if [ -n "$PROFILE" ]; then
+  # shellcheck source=scripts/_library-profile
+  source "$REPO/scripts/_library-profile"
+  rows="$(library_profile_rows "$PROFILE" v2)" || exit 1
+  [ -n "$rows" ] || die "no V2 libraries selected in $PROFILE"
+  db_dirs=()
+  payload_items=(release-public-key.txt models)
+  missing=()
+  while IFS=$'\t' read -r _ db; do
+    db_dirs+=("$PAYLOAD/releases/$db/")
+    payload_items+=("releases/$db")
+    [ -d "$PAYLOAD/releases/$db" ] || missing+=("$db")
+  done <<< "$rows"
+  ((${#missing[@]} == 0)) || die "V2 releases missing from payload: ${missing[*]}"
+else
+  db_dirs=("$PAYLOAD"/releases/*/)
+  payload_items=(release-public-key.txt models releases)
+fi
+for db_dir in "${db_dirs[@]}"; do
   db="$(basename "$db_dir")"
   [[ "$db" =~ $ID_RE ]] || die "invalid database_id directory: $db"
   rels=("$db_dir"*/)
@@ -83,7 +103,7 @@ for db_dir in "$PAYLOAD"/releases/*/; do
   releases+=("$db $rel")
 done
 ((${#releases[@]} > 0)) || die "no releases under $PAYLOAD/releases"
-if [ -n "$(find "$PAYLOAD" -name $'*\n*' -print -quit)" ]; then
+if [ -n "$(cd "$PAYLOAD" && find "${payload_items[@]}" -name $'*\n*' -print -quit)" ]; then
   die "payload contains a file name with a newline"
 fi
 if [ -n "$SDK" ]; then
@@ -124,10 +144,11 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE"/{images,cli,payload}
 trap 'rm -rf "$STAGE" "$OUTPUT.sums.tmp"' EXIT
 
-log "Copying payload ($(du -shL "$PAYLOAD" | cut -f1))..."
+log "Copying models and ${#releases[@]} selected V2 release(s)..."
 copy_opts=(-R -L)
 [ "$HARDLINK" = 1 ] && copy_opts+=(-l)
-for item in release-public-key.txt models releases; do
+for item in "${payload_items[@]}"; do
+  mkdir -p "$(dirname "$STAGE/payload/$item")"
   cp "${copy_opts[@]}" "$PAYLOAD/$item" "$STAGE/payload/$item"
 done
 [ -n "$SDK" ] && { mkdir -p "$STAGE/sdk"; cp -R -L "$SDK" "$STAGE/sdk/wheelhouse"; }

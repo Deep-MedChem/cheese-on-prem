@@ -385,11 +385,6 @@ database:
       output_directory: "zinc15"
       index_type: "clustered"
       delimiter: ","
-    CHEMRIYA:                              # 191.1 GiB
-      enabled: false
-      output_directory: "chemriya"
-      index_type: "clustered"
-      delimiter: ","
     SYNPLE-4B:                             # 651.7 GiB
       enabled: false
       output_directory: "Synple-4B"
