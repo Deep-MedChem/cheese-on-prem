@@ -1,0 +1,42 @@
+# The site-owned Classic engine is reachable only from the V2 UI.
+services:
+  ui:
+    networks: [internal, legacy]
+    environment:
+      CHEESE_LEGACY_DATABASE_URL: http://legacy-db:8001
+  legacy-db:
+    image: ${CHEESE_V2_LEGACY_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    user: "10001:10001"
+    networks: [legacy]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      HOME: /tmp
+      DATA_ROOT: ""
+      CONFIG_FILE: /engine.yaml
+      CHEESE_LICENSE_FILE: /site-license.json
+      VISUALIZATION: "false"
+      TOKENIZERS_PARALLELISM: "false"
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - type: bind
+        source: ${CHEESE_V2_LEGACY_MEDIA:?}/engine.yaml
+        target: /engine.yaml
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CHEESE_V2_LEGACY_LICENSE:?}
+        target: /site-license.json
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/available_dbs"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30m
+networks:
+  legacy:
+    internal: true

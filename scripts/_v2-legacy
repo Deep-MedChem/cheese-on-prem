@@ -1,0 +1,88 @@
+# Optional control media. The large indexes remain on the site's read-only volume.
+legacy_enable() {
+  load_state
+  load_host_conf
+  [[ -z "${HOSTCONF[CHEESE_V2_LEGACY_NETWORK]:-}" ]] || die "remove the external legacy network setting before enabling a local engine"
+  [[ -d "$BUNDLE_DIR" && -d "$INDEXES" && -f "$LEGACY_LICENSE" && -s "$LEGACY_LICENSE" && -n "$TRUSTED" ]] \
+    || die "legacy-enable needs --bundle DIR --indexes DIR --license FILE and --trusted-digest sha256:HEX"
+  local media indexes license
+  media=$(realpath -e "$BUNDLE_DIR"); indexes=$(realpath -e "$INDEXES"); license=$(realpath -e "$LEGACY_LICENSE")
+  local path
+  for path in "$indexes" "$license" "$PREFIX"; do
+    [[ "$path" != *"'"* && "$path" != *$'\n'* && "$path" != *$'\r'* ]] || die "unsupported quote or newline in site path"
+  done
+  [[ "$(sha256_of "$media/SHA256SUMS")" = "$TRUSTED" ]] || die "legacy media digest does not match"
+  local source_inventory=0 checksums="$media/indexes.sha256"
+  case "$(listed_paths "$media/SHA256SUMS")" in
+    $'engine.env\nengine.tar\nengine.yaml\nindexes.sha256\nlibraries.tsv') ;;
+    $'engine.env\nengine.tar\nengine.yaml\nindexes.s3.tsv.gz\nlibraries.tsv\nsource.json')
+      source_inventory=1
+      [[ -f "$INDEX_RECEIPT" && -n "$INDEX_DIGEST" ]] || die "source-backed kit requires --index-receipt FILE and --index-digest from the trusted exporter"
+      checksums=$(realpath -e "$INDEX_RECEIPT")
+      [[ "$(sha256_of "$checksums")" = "$INDEX_DIGEST" ]] || die "index receipt digest differs from the trusted exporter"
+      ;;
+    *) die "unexpected legacy media inventory" ;;
+  esac
+  (cd "$media" && sha256sum --check --quiet --strict SHA256SUMS) || die "legacy control media failed verification"
+  local allowed rows id folder
+  # shellcheck source=scripts/_library-profile
+  source "$SCRIPT_DIR/_library-profile"
+  allowed=$(library_profile_rows "$SCRIPT_DIR/../config/cheese-dev-libraries.tsv" classic)
+  rows=$(cat "$media/libraries.tsv")
+  [[ -n "$rows" && -s "$checksums" ]] || die "legacy media inventory is empty"
+  local -a folders=()
+  while IFS=$'\t' read -r id folder; do
+    grep -Fxq "$id"$'\t'"$folder" <<<"$allowed" || die "unknown legacy library $id / $folder"
+    folders+=("$folder")
+  done <<<"$rows"
+  # Compare exact directory membership as well as file bytes. Unlisted site
+  # folders are never mounted, even if they share the same source volume.
+  local work
+  work=$(mktemp -d "$PREFIX/state/.legacy.XXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  listed_paths "$checksums" | LC_ALL=C sort >"$work/expected" || die "invalid legacy index checksum path"
+  (
+    cd "$indexes"
+    if [[ -n "$(find "${folders[@]}" ! -type f ! -type d -print -quit)" ]]; then die "selected indexes contain a symlink or special file"; fi
+    find "${folders[@]}" -type f -print | LC_ALL=C sort
+  ) >"$work/present" || die "missing legacy index volume"
+  if [[ "$source_inventory" = 1 ]]; then
+    gzip -dc "$media/indexes.s3.tsv.gz" | cut -f1 | LC_ALL=C sort >"$work/source" || die "invalid source inventory"
+    cmp -s "$work/source" "$work/expected" || die "source inventory differs from the trusted export receipt"
+    rm "$work/source"
+  fi
+  cmp -s "$work/expected" "$work/present" || die "legacy index file inventory differs from the release"
+  (cd "$indexes" && sha256sum --check --strict --quiet "$checksums") || die "legacy index checksum verification failed"
+  rm "$work/expected" "$work/present"
+  local -A engine=()
+  read_kv "$media/engine.env" engine
+  [[ "${engine[IMAGE_ID]:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid legacy engine image ID"
+  if ! docker image inspect "${engine[IMAGE_ID]}" >/dev/null 2>&1; then
+    docker load -i "$media/engine.tar"
+  fi
+  [[ "$(docker image inspect --format '{{.Id}}' "${engine[IMAGE_ID]}")" = "${engine[IMAGE_ID]}" ]] || die "legacy engine image does not match the media"
+  local tag="cheese-v2/legacy:${TRUSTED:0:12}"
+  docker tag "${engine[IMAGE_ID]}" "$tag"
+  local dest="$PREFIX/state/legacy-$TRUSTED"
+  cp "$media/engine.yaml" "$media/libraries.tsv" "$work/"
+  {
+    printf 'services:\n  legacy-db:\n    volumes:\n'
+    for folder in "${folders[@]}"; do
+      printf '      - type: bind\n        source: ${CHEESE_V2_LEGACY_INDEXES:?}/%s\n        target: /indexes/%s\n        read_only: true\n        bind: {create_host_path: false}\n' "$folder" "$folder"
+    done
+  } >"$work/mounts.yaml"
+  chmod 644 "$work/engine.yaml"
+  if [[ ! -e "$dest" ]]; then mv -T "$work" "$dest"; else rm -rf "$work"; fi
+  trap - EXIT
+  {
+    printf 'MEDIA=%s\nINDEXES=%s\nLICENSE=%s\nIMAGE=%s\n' "$dest" "$indexes" "$license" "$tag"
+  } >"$PREFIX/config/.legacy.env.$$"
+  mv -f "$PREFIX/config/.legacy.env.$$" "$PREFIX/config/legacy.env"
+  log "Local legacy engine configured. Run cheese v2 start to apply."
+}
+
+legacy_disable() {
+  load_state
+  rm -f "$PREFIX/config/legacy.env"
+  log "Local legacy engine disabled. Run cheese v2 start to detach it."
+}

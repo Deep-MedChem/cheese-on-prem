@@ -3,7 +3,7 @@
 #
 #   v2/build-offline-bundle --backend-image REF --ui-image REF --payload DIR --output DIR
 #                           [--sdk-wheelhouse DIR] [--bundle-version LABEL] [--archive] [--hardlink]
-#                           [--library-profile FILE]
+#                           [--library-profile FILE] [--customer-licensed]
 #
 # --ui-image is a local image or a registry image pinned by digest
 # (<repository>@sha256:<hex>), pulled if absent; docker login to the registry first.
@@ -29,7 +29,7 @@ log() { printf '%s\n' "$*" >&2; }
 
 usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
-BACKEND_REF="" UI_REF="" PAYLOAD="" OUTPUT="" PROFILE="" SDK="" VERSION="" ARCHIVE=0 HARDLINK=0
+BACKEND_REF="" UI_REF="" PAYLOAD="" OUTPUT="" PROFILE="" SDK="" VERSION="" ARCHIVE=0 HARDLINK=0 LICENSED=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --backend-image) BACKEND_REF="${2:?}"; shift 2 ;;
@@ -39,6 +39,7 @@ while [ $# -gt 0 ]; do
     --library-profile) PROFILE="${2:?}"; shift 2 ;;
     --sdk-wheelhouse) SDK="${2:?}"; shift 2 ;;
     --bundle-version) VERSION="${2:?}"; shift 2 ;;
+    --customer-licensed) LICENSED=true; shift ;;
     --archive) ARCHIVE=1; shift ;;
     --hardlink) HARDLINK=1; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -70,6 +71,7 @@ key_hex="$(printf '%s' "$key" | base64 -d 2>/dev/null | od -An -tx1 | tr -d ' \n
   || die "release-public-key.txt is not a base64 DER Ed25519 public key (what RELEASE_PUBLIC_KEY_B64 expects)"
 
 [ -f "$PAYLOAD/models/manifest.json" ] || die "missing $PAYLOAD/models/manifest.json"
+[ "$LICENSED" = false ] || [ -s "$PAYLOAD/models/manifest.sig" ] || die "customer models require models/manifest.sig"
 [ -d "$PAYLOAD/releases" ] || die "missing $PAYLOAD/releases"
 releases=()
 if [ -n "$PROFILE" ]; then
@@ -190,6 +192,7 @@ CREATED_UTC=$CREATED
 CLI_COMMIT=$cli_commit
 BACKEND_SOURCE_REF=$BACKEND_REF
 BACKEND_IMAGE_ID=$BACKEND_ID
+CUSTOMER_LICENSED=$LICENSED
 UI_SOURCE_REF=$UI_REF
 UI_IMAGE_ID=$UI_ID
 MODEL_MANIFEST_SHA256=$model_sha
@@ -202,6 +205,7 @@ cat >"$STAGE/bundle.json" <<EOF
   "bundle_version": "$VERSION",
   "created_utc": "$CREATED",
   "cli_commit": "$cli_commit",
+  "customer_licensed": $LICENSED,
   "images": {
     "archive": "images/images.tar",
     "backend": {"source_ref": "$BACKEND_REF", "image_id": "$BACKEND_ID"},

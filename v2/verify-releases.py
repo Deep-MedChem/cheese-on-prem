@@ -1,31 +1,31 @@
-"""Pre-cutover signature check, run by `cheese v2 install/update`.
-
-Executed inside the backend image that is about to serve the releases (with
---network none), so it uses exactly the verifier the backend will use at
-startup. Checks each manifest.sig against RELEASE_PUBLIC_KEY_B64; the file
-hashes are checked by the bundle SHA256SUMS and again by the backend itself.
-
-Usage: python -I verify-releases.py MANIFEST [...]   (key in the environment)
-Exit codes: 0 all verified, 1 a signature failed, 3 verifier not in this image.
-"""
-
+"""Verify the detached Ed25519 signatures without importing licensed product code."""
+import base64
 import os
 import sys
 from pathlib import Path
 
-try:
-    from dmc_synthon_core.manifest import verify_release_signature
-except ImportError as error:
-    print(f"verifier unavailable in this image: {error}", file=sys.stderr)
-    sys.exit(3)
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import load_der_public_key
 
-key = os.environ.get("RELEASE_PUBLIC_KEY_B64", "")
-failed = False
-for manifest in sys.argv[1:]:
-    try:
-        verify_release_signature(Path(manifest), public_key_b64=key)
-        print(f"signature ok: {manifest}")
-    except Exception as error:  # report every release, not just the first
-        print(f"SIGNATURE FAILED: {manifest}: {error}", file=sys.stderr)
-        failed = True
-sys.exit(1 if failed else 0)
+
+def main(manifests):
+    der = base64.b64decode(os.environ["RELEASE_PUBLIC_KEY_B64"], validate=True)
+    key = load_der_public_key(der)
+    if not isinstance(key, Ed25519PublicKey):
+        raise ValueError("release key is not Ed25519")
+    failed = False
+    for item in manifests:
+        manifest = Path(item)
+        try:
+            key.verify(manifest.with_name("manifest.sig").read_bytes(), manifest.read_bytes())
+        except (InvalidSignature, OSError) as error:
+            print(f"SIGNATURE FAILED: {manifest}: {type(error).__name__}", file=sys.stderr)
+            failed = True
+        else:
+            print(f"signature ok: {manifest}")
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

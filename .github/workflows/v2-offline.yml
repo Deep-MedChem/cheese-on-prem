@@ -8,6 +8,8 @@ on:
     paths:
       - "v2/**"
       - "config/cheese-dev-libraries.tsv"
+      - "scripts/_v2-legacy"
+      - "scripts/_engine-config"
       - "scripts/_library-profile"
       - "scripts/download-dbs"
       - "scripts/cheese"
@@ -18,6 +20,8 @@ on:
     paths:
       - "v2/**"
       - "config/cheese-dev-libraries.tsv"
+      - "scripts/_v2-legacy"
+      - "scripts/_engine-config"
       - "scripts/_library-profile"
       - "scripts/download-dbs"
       - "scripts/cheese"
@@ -30,6 +34,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: shellcheck -x scripts/cheese-v2 v2/build-offline-bundle v2/install.sh
+        run: shellcheck -x scripts/cheese-v2 v2/build-offline-bundle v2/build-legacy-media v2/install.sh
       - name: unit tests
         run: python3 -m unittest discover -s tests/v2 -v

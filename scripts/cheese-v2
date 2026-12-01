@@ -46,6 +46,10 @@ Commands:
   start   [--timeout SEC]                           Start the stack and wait until it answers
   status  [--json]                                  Show installed bundle, containers and readiness
   stop                                              Stop the stack (data and volumes are kept)
+  legacy-enable --bundle DIR --indexes DIR --license FILE --trusted-digest sha256:HEX
+                                                    Attach verified customer legacy index media
+  legacy-disable                                    Detach the local clustered engine on next start
+  machine-id | fingerprint | verify-license       Customer licence bootstrap and verification
   logs    [SERVICE] [docker compose logs options]   Show container logs (backend, ui, edge)
   sdk-install --venv DIR [--python PY]              Install the bundled Python SDK into a new venv, offline
   support-bundle [--since 24h] [--output FILE]      Pack versions, health and filtered logs into one file for support
@@ -197,6 +201,10 @@ EOF
   fi
   # ONPREM_SEARCH_ONLY is account-free, so a clean install holds no secrets.
   # The file exists (empty, 0600) for sites that later need to add one.
+  # Site-managed licence files are never copied into release media or support bundles.
+  # The host-only config parent is 0700. Inside the read-only container mount
+  # UID 10001 must be able to traverse the licence directory.
+  [ -d "$PREFIX/config/licenses" ] || install -d -m 755 "$PREFIX/config/licenses"
   [ -f "$PREFIX/config/secrets.env" ] || (umask 077 && : >"$PREFIX/config/secrets.env")
   chmod 600 "$PREFIX/config/secrets.env"
 }
@@ -303,6 +311,10 @@ verify_bundle() {
     || die "release public key does not match bundle.env"
   [ "$(sha256_of "$dir/payload/models/manifest.json")" = "${BUNDLE[MODEL_MANIFEST_SHA256]}" ] \
     || die "models/manifest.json does not match bundle.env"
+
+  if [ "${BUNDLE[CUSTOMER_LICENSED]:-false}" = true ]; then
+    [ -s "$dir/payload/models/manifest.sig" ] || die "customer models require models/manifest.sig"
+  fi
 
   # releases.tsv must describe exactly the releases present, one per database.
   RELEASE_LINES=()
@@ -561,6 +573,9 @@ preflight_signatures() {
     read -r db rel _ <<<"$line"
     manifests+=("/payload/releases/$db/$rel/manifest.json")
   done
+  if [ "${BUNDLE[CUSTOMER_LICENSED]:-false}" = true ] || [ -f "$dir/payload/models/manifest.sig" ]; then
+    manifests+=(/payload/models/manifest.json)
+  fi
   log "Checking release signatures with the new backend image (no network)..."
   local status=0
   docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges:true \
@@ -568,11 +583,7 @@ preflight_signatures() {
     -e RELEASE_PUBLIC_KEY_B64="$(tr -d '[:space:]' <"$dir/payload/release-public-key.txt")" \
     --entrypoint python "${BUNDLE[BACKEND_IMAGE_ID]}" -I - "${manifests[@]}" \
     <"$dir/cli/v2/verify-releases.py" || status=$?
-  case "$status" in
-    0) ;;
-    3) warn "backend image has no release verifier; signatures will be checked by the backend at startup" ;;
-    *) die "release signature pre-check failed; nothing was changed" ;;
-  esac
+  [ "$status" = 0 ] || die "release signature pre-check failed; nothing was changed"
 }
 
 stack_running() {
@@ -631,6 +642,9 @@ cmd_apply() {
     die "$PREFIX/bundles/$short belongs to a different bundle"
   fi
 
+  if [ "${BUNDLE[CUSTOMER_LICENSED]:-false}" = true ] && [ "$SKIP_PREFLIGHT" = 1 ]; then
+    die "signature preflight is required for customer bundles"
+  fi
   load_images "$dir"
   [ "$SKIP_PREFLIGHT" = 1 ] || preflight_signatures "$dir"
 
@@ -726,6 +740,12 @@ render_runtime_env() {
   [ -f "$CURRENT/bundle.env" ] || die "current bundle is missing under $PREFIX"
   local -A B=()
   read_kv "$CURRENT/bundle.env" B
+  CUSTOMER_LICENSED="${B[CUSTOMER_LICENSED]:-false}"
+  local machine_id="${HOSTCONF[CHEESE_V2_MACHINE_ID_FILE]:-/etc/machine-id}"
+  if [ "$CUSTOMER_LICENSED" = true ]; then
+    [[ "$machine_id" == /* && "$machine_id" != *"'"* && -s "$machine_id" && -f "$machine_id" ]] \
+      || die "set CHEESE_V2_MACHINE_ID_FILE in v2.conf to the site's stable machine-id file"
+  fi
   local short="${STATE[CURRENT_DIGEST]:0:12}" json="" line db rel
   while read -r db rel _; do
     [ -z "$db" ] && continue
@@ -742,6 +762,14 @@ render_runtime_env() {
     [[ "$ui_image" =~ ^[A-Za-z0-9._/:-]+@sha256:[0-9a-f]{64}$ ]] \
       || die "CHEESE_V2_UI_IMAGE_OVERRIDE must be an image pinned by digest (<repository>@sha256:<64 hex>)"
   fi
+  LEGACY_LOCAL=0
+  local -A legacy=()
+  if [ -f "$PREFIX/config/legacy.env" ]; then
+    [ -z "${HOSTCONF[CHEESE_V2_LEGACY_NETWORK]:-}" ] || die "choose one local or external legacy engine"
+    read_kv "$PREFIX/config/legacy.env" legacy
+    LEGACY_LOCAL=1
+    LEGACY_MEDIA="${legacy[MEDIA]}"
+  fi
   local key
   key="$(tr -d '[:space:]' <"$CURRENT/release-public-key.txt")"
   [[ "$key" =~ ^[A-Za-z0-9+/=]+$ ]] || die "release public key is not base64"
@@ -751,6 +779,13 @@ render_runtime_env() {
     printf "CHEESE_V2_BACKEND_IMAGE='cheese-v2/backend:%s'\n" "$short"
     printf "CHEESE_V2_LEGACY_NETWORK='%s'\n" "${HOSTCONF[CHEESE_V2_LEGACY_NETWORK]:-}"
     printf "CHEESE_V2_UI_IMAGE='%s'\n" "$ui_image"
+    if [ "$LEGACY_LOCAL" = 1 ]; then
+      printf "CHEESE_V2_LEGACY_IMAGE='%s'\n" "${legacy[IMAGE]}"
+      printf "CHEESE_V2_LEGACY_MEDIA='%s'\n" "${legacy[MEDIA]}"
+      printf "CHEESE_V2_LEGACY_INDEXES='%s'\n" "${legacy[INDEXES]}"
+      printf "CHEESE_V2_LEGACY_LICENSE='%s'\n" "${legacy[LICENSE]}"
+    fi
+    printf "CHEESE_V2_MACHINE_ID_FILE='%s'\n" "$machine_id"
     printf "CHEESE_V2_CONFIG_DIR='%s'\n" "$PREFIX/config"
     printf "CHEESE_V2_DATA_DIR='%s'\n" "$PREFIX/data"
     printf "CHEESE_V2_EDGE_SCRIPT='%s'\n" "$CURRENT/cli/v2/edge-forward.py"
@@ -768,7 +803,12 @@ render_runtime_env() {
 
 compose() {
   local -a files=(-f "$CURRENT/cli/v2/compose.yaml")
-  if [ -n "${HOSTCONF[CHEESE_V2_LEGACY_NETWORK]:-}" ] && [ -f "$CURRENT/cli/v2/compose.legacy-ui.yaml" ]; then
+  if [ "${CUSTOMER_LICENSED:-false}" = true ]; then
+    files+=(-f "$CURRENT/cli/v2/compose.customer.yaml")
+  fi
+  if [ "${LEGACY_LOCAL:-0}" = 1 ]; then
+    files+=(-f "$CURRENT/cli/v2/compose.legacy-local.yaml" -f "$LEGACY_MEDIA/mounts.yaml")
+  elif [ -n "${HOSTCONF[CHEESE_V2_LEGACY_NETWORK]:-}" ] && [ -f "$CURRENT/cli/v2/compose.legacy-ui.yaml" ]; then
     files+=(-f "$CURRENT/cli/v2/compose.legacy-ui.yaml")
   fi
   docker compose -p "${STATE[PROJECT]}" "${files[@]}" \
@@ -791,7 +831,9 @@ start_stack() {
   compose up -d --pull never --remove-orphans || return 1
   while :; do
     all_ok=1
-    for service in backend ui edge; do
+    local -a services=(backend ui edge)
+    [ "$LEGACY_LOCAL" = 0 ] || services+=(legacy-db)
+    for service in "${services[@]}"; do
       health="$(service_health "$service")"
       case "$health" in
         running/healthy) ;;
@@ -816,9 +858,23 @@ start_stack() {
     ((SECONDS < deadline)) || { warn "search libraries did not become ready within ${timeout}s"; return 1; }
     sleep 2
   done
+  if [ "$LEGACY_LOCAL" = 1 ]; then
+    # Use the same public gateway, identity and response the SDK discovers.
+    local -a installed_legacy_ids=()
+    mapfile -t installed_legacy_ids < <(cut -f1 "$LEGACY_MEDIA/libraries.tsv")
+    compose exec -T ui node -e '
+      (async () => {
+        const response = await fetch("http://127.0.0.1:3000/api/legacy/catalog");
+        if (!response.ok) throw Error("legacy catalog HTTP " + response.status);
+        const actual = (await response.json()).libraries.map(v => v.database_id).sort();
+        if (JSON.stringify(actual) !== JSON.stringify(process.argv.slice(1).sort()))
+          throw Error("gateway inventory differs from installed legacy profile");
+      })().catch(error => { console.error(error.message); process.exitCode = 1; });' \
+      "${installed_legacy_ids[@]}" || return 1
+  fi
   log "CHEESE V2 is up:"
-  log "  UI   http://$bind:$ui_port/"
-  log "  API  http://$bind:$api_port/   (readiness: ready)"
+  log "  Site and Python SDK  http://$bind:$ui_port/"
+  log "  Direct V2 backend    http://$bind:$api_port/   (readiness: ready)"
 }
 
 readiness_summary() {
@@ -1062,12 +1118,16 @@ BUNDLE_DIR="" TRUSTED="" ALLOW_UNTRUSTED=0 LINK_DATA=0 ACCEPT_KEY="" ALLOW_DOWNG
 # The backend may take up to two hours to load its libraries (compose start_period 7200s, #66);
 # a real synthon-space set took over 10 minutes on the demo (2026-11-27), so 600 s rolled back good updates.
 SKIP_PREFLIGHT=0 FORCE=0 JSON=0 START_TIMEOUT=7200 VENV="" PYTHON=python3.11
-FROM="" OUTPUT="" CURL_CONFIG="" JOBS=4 SINCE=24h
+FROM="" OUTPUT="" INDEXES="" INDEX_RECEIPT="" INDEX_DIGEST="" LEGACY_LICENSE="" CURL_CONFIG="" JOBS=4 SINCE=24h
 PASSTHROUGH=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --prefix) PREFIX="${2:?--prefix needs a directory}"; shift 2 ;;
     --bundle) BUNDLE_DIR="${2:?--bundle needs a directory}"; shift 2 ;;
+    --index-receipt) INDEX_RECEIPT="${2:?--index-receipt needs a file}"; shift 2 ;;
+    --index-digest) INDEX_DIGEST="$(normalize_digest "${2:?--index-digest needs sha256:HEX}")"; shift 2 ;;
+    --indexes) INDEXES="${2:?--indexes needs a directory}"; shift 2 ;;
+    --license) LEGACY_LICENSE="${2:?--license needs a file}"; shift 2 ;;
     --from) FROM="${2:?--from needs a URL}"; shift 2 ;;
     --output) OUTPUT="${2:?--output needs a path}"; shift 2 ;;
     --since) SINCE="${2:?--since needs an age such as 24h}"; shift 2 ;;
@@ -1095,11 +1155,20 @@ case "$COMMAND" in
   install | update | verify)
     [ -n "$BUNDLE_DIR" ] || die "$COMMAND needs --bundle DIR"
     if [ "$COMMAND" = verify ]; then cmd_verify; else resolve_prefix; cmd_apply "$COMMAND"; fi ;;
+  legacy-enable | legacy-disable)
+    resolve_prefix; with_lock
+    # shellcheck source=scripts/_v2-legacy
+    source "$SCRIPT_DIR/_v2-legacy"
+    if [ "$COMMAND" = legacy-enable ]; then legacy_enable; else legacy_disable; fi ;;
   fetch) cmd_fetch ;;
   start) resolve_prefix; cmd_start ;;
   stop) resolve_prefix; cmd_stop ;;
   status) resolve_prefix; cmd_status ;;
   logs) resolve_prefix; cmd_logs "${PASSTHROUGH[@]}" ;;
+  machine-id | fingerprint | verify-license)
+    resolve_prefix; render_runtime_env
+    [ "$CUSTOMER_LICENSED" = true ] || die "this command requires a compiled customer bundle"
+    compose run --rm --no-deps -T backend "$COMMAND" ;;
   sdk-install) resolve_prefix; cmd_sdk_install ;;
   support-bundle) resolve_prefix; cmd_support_bundle ;;
   -h | --help | help) usage ;;
