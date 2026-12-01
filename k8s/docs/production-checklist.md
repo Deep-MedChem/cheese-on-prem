@@ -28,16 +28,15 @@ move it somewhere real. Work top to bottom.
 
 ## <kbd>3</kbd> Image pulls: the 12-hour trap
 
-- [ ] Refresh `cheese-ecr-pull` on a schedule (a CronJob), or mirror the images
-      into your registry (`onprem.registry`). EKS too: your node role cannot
-      pull from DeepMedChem's registry.
+- [ ] Keep `cheese-ecr-pull` fresh, or mirror the images into your registry
+      (`onprem.registry`): [image-pulls.md](image-pulls.md). EKS too: your node
+      role cannot pull from DeepMedChem's registry.
 - [ ] Nodes (not your laptop) reach `us-east-1` over HTTPS.
 
 ## <kbd>4</kbd> Licence: a new one
 
 - [ ] **The test cluster's licence does not move**: the fingerprint is the cluster's
       `kube-system` UID. Issue a key for production and revoke the test one.
-- [ ] Do not set `licensingAgent.fingerprintOverride`.
 - [ ] Confirm `verify-license` in the platform pod reports the licence key
       ([licensing-agent.md](licensing-agent.md#check-the-licence)).
 
@@ -78,7 +77,7 @@ move it somewhere real. Work top to bottom.
 
 - [ ] Alert on the licence agent not ready for more than a day, not on a blip:
       the licence has ~29 days of margin.
-- [ ] Watch the pull-Secret refresher if you built one.
+- [ ] Alert on failed pull-Secret refreshes ([image-pulls.md](image-pulls.md#notes)).
 - [ ] Remove release folders older than the previous release now and then.
 
 ---
@@ -89,5 +88,4 @@ move it somewhere real. Work top to bottom.
 |---|---|
 | `values-quickstart.yaml` | node-local images, hostPath volume, `localtest.me` hostname, an inline `release:` block |
 | `deployment.storage.createLocalPV: true` | renders a hostPath PV |
-| `licensingAgent.fingerprintOverride` | test-loop only |
 | the test licence key | bound to the test cluster |

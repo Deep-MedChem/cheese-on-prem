@@ -21,7 +21,7 @@ deployment:
 
 # ── 2. LICENCE ──────────────────────────────────────────────────────────────
 # The agent renews a 30-day licence file. Needs outbound HTTPS.
-#   kubectl -n cheese create secret generic dmch-license-key --from-literal=licenseKey=DMCH-...
+#   Secret dmch-license-key: k8s/README.md, "1. Credentials"
 licensingAgent:
   enabled: true
   secret:

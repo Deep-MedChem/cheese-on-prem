@@ -24,7 +24,9 @@ issues keys via `POST /partner/v1/licenses`. The chart refuses to render with on
 ### Enable it
 
 ```bash
-kubectl -n cheese create secret generic dmch-license-key --from-literal=licenseKey='DMCH-…'
+read -rs -p 'Licence key (DMCH-…): ' LICKEY; echo
+kubectl -n cheese create secret generic dmch-license-key --from-literal=licenseKey="$LICKEY"
+unset LICKEY
 ```
 
 ```yaml
@@ -89,11 +91,30 @@ the folders yourself.
 
 ## v0: an offline licence file
 
+For a cluster without outbound HTTPS. The file is bound to **one node** and runs
+to the contract end; a replaced node needs a new file.
+
+1. Pick the node and read its id with the platform image (it runs without a
+   licence). The digest is the backend's in the chart's `release.yaml`:
+
+```bash
+DIGEST=$(tar -xzOf cheese-<release>.tgz cheese/release.yaml | awk '/dmc-platform-backend/{f=1} f&&/digest:/{print $2; exit}')
+kubectl -n cheese run machine-id --rm -i --restart=Never \
+  --image=815935788477.dkr.ecr.us-east-1.amazonaws.com/on-prem/cheese/dmc-platform-backend@$DIGEST \
+  --overrides='{"spec":{"nodeName":"<node>","imagePullSecrets":[{"name":"cheese-ecr-pull"}]}}' \
+  --command -- python -c "import entrypoint; entrypoint.main()" machine-id
+```
+
+2. Send the number to DeepMedChem; you get a signed licence file. Do not edit or
+   re-save it.
+3. Install it and pin the platform to that node:
+
 ```bash
 kubectl -n cheese create secret generic cheese-licence-v0 --from-file=license.json=<your file>
 ```
 
 ```yaml
+licensingAgent: { enabled: false }
 platform:
   licence:
     existingSecret: cheese-licence-v0
@@ -101,8 +122,7 @@ platform:
     kubernetes.io/hostname: <the node the licence was issued for>
 ```
 
-The file is bound to one machine. Get that machine's id from the platform image
-on that node (`machine-id` command) and send it to DeepMedChem.
+On cloud VMs, nodes of one instance type can share an id; pin the node anyway.
 
 ## Check the licence
 
@@ -124,6 +144,7 @@ drop its retry backoff while the licence on disk stays valid for ~30 days.
 |---|---|---|
 | platform: `issued for a different machine (fingerprint mismatch)` or `host identity … is missing` with only the agent licence | the image does not accept cluster-bound licences | use an image that does, or a v0 file on a pinned node |
 | agent: `403 … /namespaces/kube-system` | Role/RoleBinding missing, or another ServiceAccount | check `licensingAgent.rbac.create` / `serviceAccount.name`; try `rbac.scope: cluster` |
+| platform: `License in … is not a cheese license.` | the key or file was issued for another product | ask DeepMedChem for a `cheese` licence |
 | agent: `401 partner_token_not_a_license_key` | a `DMCH-PP-…` token was used | use the `DMCH-…` key |
 | agent: `409` / `activation limit reached` | all `max_activations` slots in use | release the stale activation the log lists, or ask for more |
 | agent: `licensing server unreachable (grace continues)` | no outbound HTTPS, or a NetworkPolicy blocks it | no immediate impact; fix egress (`networkPolicy.licensingAgent`) |
@@ -146,7 +167,5 @@ licensingAgent:
 
 - The agent's `CHEESE_*` environment variables are its client contract; the
   server side was renamed to `DMCH_LICENSING_*`. Do not rename the client side.
-- `licensingAgent.fingerprintOverride` is for tests. In a real install it burns an
-  activation slot on a fingerprint nobody can reproduce.
 - With `helm template` + `kubectl apply -n cheese`, the `kube-system` Role is
   refused (namespace mismatch). Apply that object without `-n`, or use `helm install`.

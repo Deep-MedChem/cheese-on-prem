@@ -35,10 +35,33 @@ allocatable memory is less than its RAM. Sizing:
 
 ## Install
 
+### 0. Check the cluster
+
+```bash
+kubectl version; helm version                     # Kubernetes ≥ 1.28, Helm 3 or 4
+kubectl get storageclass; kubectl get ingressclass
+kubectl get nodes -o custom-columns=NAME:.metadata.name,ARCH:.status.nodeInfo.architecture,MEM:.status.allocatable.memory
+kubectl auth can-i create role -n kube-system     # "no": set licensingAgent.rbac.scope: cluster
+```
+
+- One node with **allocatable** memory ≥ your libraries' peak (32Gi for the full set).
+- Your network plugin enforces NetworkPolicy (Calico, Cilium, EKS VPC CNI with
+  network policy on); otherwise the API's no-egress rule is not enforced. Test it
+  after the install ([Verify](#verify)).
+- Nodes reach `us-east-1` (ECR, S3, STS), `public.ecr.aws` and the licensing
+  server over HTTPS, unless you mirror ([air-gapped](#air-gapped-clusters)).
+
+Details: [docs/v2-system-requirements.md](../docs/v2-system-requirements.md).
+
 ### 1. Credentials
 
-DeepMedChem issues one AWS access key. Its only right is to assume the read-only
-role `cheese-onprem-pull`, which pulls the images and reads the libraries.
+DeepMedChem issues one AWS access key and one licence key (`DMCH-…`). The AWS
+key's only right is to assume the read-only role `cheese-onprem-pull`, which
+pulls the images and reads the libraries.
+
+#### Your AWS profile
+
+On the workstation you run `kubectl` and `helm` from:
 
 ```ini
 # ~/.aws/credentials
@@ -56,53 +79,81 @@ region         = us-east-1
 aws sts get-caller-identity --profile dmch-cheese   # Arn ends in :assumed-role/cheese-onprem-pull/…
 ```
 
-The two Secrets take **different** forms of that key:
+The key alone cannot call ECR or S3: always use the role profile.
+
+#### The three Secrets
+
+| Secret | Holds | Read by |
+|---|---|---|
+| `cheese-aws-credentials` | the raw AWS key | release sync Job (and the [pull refresher](docs/image-pulls.md#option-3-the-example-cronjob), if you use it) |
+| `cheese-ecr-pull` | an ECR token from the **assumed role**; expires after 12 h | every image pull: keep it fresh, [docs/image-pulls.md](docs/image-pulls.md) |
+| `dmch-license-key` | the `DMCH-…` licence key, never a `DMCH-PP-…` partner token | licence agent |
+
+Secrets are read with `read -rs`: never on screen or in shell history.
 
 ```bash
 kubectl create namespace cheese
 
-# release sync: the raw key (the Job assumes the role itself and refreshes it)
+read -rs -p 'AWS access key id: ' AKID; echo; read -rs -p 'AWS secret access key: ' SECRET; echo
 kubectl -n cheese create secret generic cheese-aws-credentials \
-  --from-literal=AWS_ACCESS_KEY_ID=AKIA… --from-literal=AWS_SECRET_ACCESS_KEY='…'
+  --from-literal=AWS_ACCESS_KEY_ID="$AKID" --from-literal=AWS_SECRET_ACCESS_KEY="$SECRET"
+unset AKID SECRET
 
-# image pull: a token from the ASSUMED role
 kubectl -n cheese create secret docker-registry cheese-ecr-pull \
   --docker-server=815935788477.dkr.ecr.us-east-1.amazonaws.com --docker-username=AWS \
-  --docker-password="$(aws ecr get-login-password --region us-east-1 --profile dmch-cheese)"
+  --docker-password="$(aws ecr get-login-password --profile dmch-cheese --region us-east-1)"
 
-# licence key
-kubectl -n cheese create secret generic dmch-license-key --from-literal=licenseKey='DMCH-…'
+read -rs -p 'Licence key (DMCH-…): ' LICKEY; echo
+kubectl -n cheese create secret generic dmch-license-key --from-literal=licenseKey="$LICKEY"
+unset LICKEY
 ```
 
-⚠️ **An ECR pull token expires after 12 hours.** The Secret works today and
-fails at the next pod reschedule with an `ImagePullBackOff`. Keep the Secret and
-refresh it on a schedule (a CronJob, or External Secrets), or mirror the images
-into your registry (`onprem.registry`). This applies on EKS too: your node role
-cannot pull from DeepMedChem's registry, only the pull role can.
+⚠️ **The pull Secret expires after 12 hours**, and the next pod reschedule fails
+with `ImagePullBackOff`. Before you go live, mirror the images, refresh the
+Secret with your tooling, or apply the tested CronJob:
+[docs/image-pulls.md](docs/image-pulls.md).
 
 ### 2. Your values
 
-Start from `charts/cheese/values-minimal.yaml` and answer every « SET THIS » in a
-file of your own:
+Start from `charts/cheese/values-minimal.yaml` and put your answers in a file of
+your own. `values.yaml` is the reference for every key.
 
 ```yaml
 # my-site.yaml
 data:
-  existingClaim: cheese-data             # or let the chart provision: deployment.storage.className + size
+  existingClaim: cheese-data             # your PVC; or "" and deployment.storage.{className,size}
+deployment:
+  target: aws                            # aws (gp3/efs-sc, alb) | local (single node, nginx): class defaults
 platform:
   libraries:                             # database_ids from the release notes
     mcule-aa-in-stock: { enabled: true }
     vast-2026-h2: { enabled: true }
-  resources:                             # the release notes' peak for your libraries
+  resources:                             # release notes' peak + 4 GiB; request = limit; 32Gi = full set (node ≥ 48 GiB)
     requests: { cpu: "4", memory: 32Gi }
     limits:   { memory: 32Gi }
+releaseSync:
+  bucket: <bucket from your onboarding pack>   # required; the chart names none
+  prefix: ""                             # the bucket root
+licensingAgent:
+  enabled: true
+  secret: { existingSecret: dmch-license-key }
+  image:
+    digest: sha256:<agent digest from your onboarding pack>   # pin it: the default tag `latest` moves
 platformUi:
   ingress:
+    className: nginx                     # your ingress class; "" = deployment.target default
     hosts: [cheese.example.com]
     tls: [{ secretName: cheese-tls, hosts: [cheese.example.com] }]
+networkPolicy:
+  ingressFrom:                           # your ingress controller's pods
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
+    # ALB in IP mode: - ipBlock: { cidr: 10.0.0.0/16 }   (your VPC CIDR)
+onprem:                                  # only for a mirror: docs/image-pulls.md
+  registry: 815935788477.dkr.ecr.us-east-1.amazonaws.com
+  pullSecret: cheese-ecr-pull
 ```
 
-`values.yaml` is the reference for every key.
+Memory sizing: [docs/v2-system-requirements.md](../docs/v2-system-requirements.md).
 
 ### 3. Install
 
@@ -111,54 +162,108 @@ helm install cheese oci://ghcr.io/deep-medchem/charts/cheese --version <release>
   -n cheese -f values-minimal.yaml -f my-site.yaml --timeout 2h
 ```
 
-The install starts the release sync Job; the API waits (init container
-`wait-for-data`) until every library and the model are on the volume, then loads
-them into memory. Expect minutes for small libraries and up to an hour or more for
-large synthon spaces.
+Given the package as a file: `helm install cheese ./cheese-<release>.tgz …`, and
+`tar -xzOf cheese-<release>.tgz cheese/values-minimal.yaml > values-minimal.yaml`.
+Keep `--timeout 2h` on every install and upgrade: Helm's 5-minute default also
+limits the sync hook on upgrades.
+
+### 4. Watch it come up
+
+```bash
+kubectl -n cheese get pods -w
+kubectl -n cheese logs -f job/cheese-release-sync-install          # fetch / ok per folder, then exit 0
+kubectl -n cheese logs -f deploy/cheese-platform -c wait-for-data  # waits for every manifest
+kubectl -n cheese logs -f deploy/cheese-platform -c platform       # loading …, then "onprem_search_only_ready libraries=N"
+kubectl -n cheese logs -f deploy/dmch-licensing-agent -c agent     # "license file renewed: expires …"
+```
+
+| Stage | Expect | Normal duration |
+|---|---|---|
+| licence agent 1/1 | activation, first licence file | < 1 min |
+| sync Job | `identity: …assumed-role/cheese-onprem-pull/…`, then `fetch` / `ok` per library and the model | your bandwidth: ~60 GiB for the full set |
+| `wait-for-data` | exits when every manifest's sha256 matches | ends with the sync |
+| `platform` Running, not Ready | `/health/ready` answers 503 while libraries load | minutes for small sets, ~30 min for the full set |
+| `platform` Ready | `/health/ready` 200, every library `loaded` | |
+
+The startup probe allows 2 h. **Do not restart a warming pod**: it starts over.
 
 ## Verify
 
 ```bash
-kubectl -n cheese get pods
-kubectl -n cheese logs job/cheese-release-sync-install           # fetch / present / ok per folder
-kubectl -n cheese logs deploy/cheese-platform -c platform -f      # "onprem_search_only_ready libraries=N"
+kubectl -n cheese get pods                                        # all Ready; sync Job Completed
 kubectl -n cheese exec deploy/cheese-platform -c platform -- python -c \
   "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health/ready').read().decode())"
 kubectl -n cheese exec deploy/cheese-platform -c platform -- \
-  python -c "import entrypoint; entrypoint.main()" verify-license
+  python -c "import entrypoint; entrypoint.main()" verify-license   # ✅ Valid license (license key, Kubernetes cluster, …)
+kubectl -n cheese logs deploy/dmch-licensing-agent -c agent --tail=5   # license file renewed: expires …
 curl -s https://cheese.example.com/health                         # {"status":"ok"}
-curl -s https://cheese.example.com/api/v2/catalog | head -c 300   # your libraries
 ```
 
-Check that the API really has no egress (on a network plugin that enforces policies):
+A search per library, through the API:
+
+```bash
+kubectl -n cheese port-forward svc/cheese-platform 8000:8000 &
+curl -s http://127.0.0.1:8000/api/v2/catalog | head -c 400; echo
+for db in mcule-aa-in-stock vast-2026-h2; do                       # your database_ids
+  curl -s -X POST http://127.0.0.1:8000/api/v2/search -H 'Content-Type: application/json' \
+    -d "{\"query_smiles\":\"c1ccc(cc1)C(=O)N\",\"database_id\":\"$db\",\"limit\":3}" | head -c 300; echo
+done
+kill %1
+```
+
+The API has no egress (on a network plugin that enforces policies):
 
 ```bash
 kubectl -n cheese exec deploy/cheese-platform -c platform -- python -c \
   "import socket; socket.create_connection(('1.1.1.1', 443), 4)"   # must time out
 ```
 
-## Upgrade
+The [Python SDK](https://github.com/Deep-MedChem/deepmedchem-python) takes the
+API's base URL; publish it with `platform.ingress`, behind your authentication.
+
+## Upgrade and rollback
 
 ```bash
 helm upgrade cheese oci://ghcr.io/deep-medchem/charts/cheese --version <new release> \
-  -n cheese -f values-minimal.yaml -f my-site.yaml --timeout 2h
+  -n cheese -f values-minimal.yaml -f my-site.yaml --timeout 2h    # the new release's values-minimal.yaml
 ```
 
 1. A `pre-upgrade` hook Job fetches the library folders the new release needs
    and the volume lacks, and checks each manifest's sha256. Helm changes nothing
-   else until it succeeds. **Use a long `--timeout`**: Helm's default of 5 minutes
-   also limits the hook.
+   else until it succeeds.
 2. If the hook fails (download, wrong hash, unsigned release), the upgrade fails
    and the running API keeps serving the old set.
 3. The API restarts on the new set. With `platform.strategy: Recreate` (default)
    it is unavailable during warm-up. `RollingUpdate` keeps the old pod serving
    until the new one is ready, but needs memory for two pods on the node.
-4. `helm rollback` points the API back at the previous folders: upgrades never
-   delete a release folder. Size the volume for the current and the previous
-   release, and remove old folders under `releases/` by hand when you no longer
-   need to roll back.
+4. Rollback: `helm history cheese -n cheese`, then
+   `helm rollback cheese <revision> -n cheese --timeout 2h`. Upgrades never delete a
+   release folder: size the volume for the current and the previous release, and
+   remove old folders under `releases/` by hand when you no longer need them.
 
-Adding a library is the same: enable it and `helm upgrade`. Only that library is fetched.
+Adding a library: enable it in `my-site.yaml` and `helm upgrade` to the same
+version. Only that library is fetched.
+
+## Rotate the AWS key
+
+DeepMedChem issues a new key, then deactivates the old one once you confirm.
+
+```bash
+# 1. ~/.aws/credentials: the new key under [pharmaco]; then
+aws sts get-caller-identity --profile dmch-cheese                   # assumed-role/cheese-onprem-pull/…
+# 2. the sync Secret
+read -rs -p 'AWS access key id: ' AKID; echo; read -rs -p 'AWS secret access key: ' SECRET; echo
+kubectl -n cheese create secret generic cheese-aws-credentials --dry-run=client -o yaml \
+  --from-literal=AWS_ACCESS_KEY_ID="$AKID" --from-literal=AWS_SECRET_ACCESS_KEY="$SECRET" | kubectl apply -f -
+unset AKID SECRET
+# 3. the pull Secret: your refresher, or the CronJob once
+kubectl -n cheese create job --from=cronjob/ecr-refresh ecr-refresh-rotate
+# 4. a sync with the new key: every folder "present"
+helm upgrade cheese <same chart and version> -n cheese -f values-minimal.yaml -f my-site.yaml --timeout 2h
+```
+
+Without the CronJob, recreate `cheese-ecr-pull` as in [The three Secrets](#the-three-secrets)
+(`kubectl -n cheese delete secret cheese-ecr-pull` first).
 
 ## Configuration notes
 
@@ -167,7 +272,7 @@ Adding a library is the same: enable it and `helm upgrade`. Only that library is
 | Storage | `data.existingClaim` (yours) or `deployment.storage` (chart-provisioned, kept on `helm uninstall`). `data.stateClaim` puts the licence state on a separate claim. Layout and air-gapped seeding: [docs/pvc-data-runbook.md](docs/pvc-data-runbook.md) |
 | Library source | `releaseSync.bucket` (required, from DeepMedChem), `.region`; the Job reads `releases/<db>/<release>/` and `models/<id>/<release>/` in place from the bucket root (`.prefix` if a mirror nests them). `.endpointUrl` for an S3-compatible mirror (then `.roleArn: ""` and the mirror's key in the Secret). `releaseSync.enabled: false` if you fill the volume yourself |
 | Licence | v1 agent or a v0 file: [docs/licensing-agent.md](docs/licensing-agent.md) |
-| Images | `onprem.registry` (a mirror), `onprem.pullSecret`; per component `image.digest` (support override). `image.tag` only for an unreleased chart |
+| Images | `onprem.registry` (a mirror), `onprem.pullSecret`: [docs/image-pulls.md](docs/image-pulls.md); per component `image.digest` (support override). `image.tag` only for an unreleased chart |
 | Network | `networkPolicy.ingressFrom` = your ingress controller (default: namespace `ingress-nginx`; ALB in IP mode: an `ipBlock` with the VPC CIDR). `networkPolicy.enabled: false` to manage policies yourself |
 | API for the Python SDK | `platform.ingress` (off). The API is keyless: publish it only behind your own authentication (ALB OIDC, nginx `auth-url`, IP allow-list) |
 | SSO for the UI | your ingress controller's authentication annotations on `platformUi.ingress.annotations` |
@@ -175,6 +280,31 @@ Adding a library is the same: enable it and `helm upgrade`. Only that library is
 | Warm cache | `platform.cache.type: pvc` keeps the model snapshot and indexes across restarts; requires `strategy: Recreate` |
 | Replicas | the API runs one replica |
 | Pod Security | Everything fits `baseline`. `restricted` fits except the root init containers that hand a folder to the service user (release sync, licence agent, cache PVC). Disable them (`releaseSync.prepareDataDir`, `licensingAgent.prepareDataDir.enabled`) if you prepare the folders yourself |
+
+## Air-gapped clusters
+
+| Need | Do |
+|---|---|
+| Images | mirror them into your registry: [docs/image-pulls.md](docs/image-pulls.md#option-1-mirror-the-images-into-your-registry) |
+| Libraries | `releaseSync.enabled: false` and seed the volume ([docs/pvc-data-runbook.md](docs/pvc-data-runbook.md#fill-it-without-network-access-air-gapped)), or an S3-compatible mirror (`releaseSync.endpointUrl`, `roleArn: ""`) |
+| Licence | an offline file: [docs/licensing-agent.md](docs/licensing-agent.md#v0-an-offline-licence-file) |
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `ImagePullBackOff` hours or days after install | the ECR token expired (12 h) | now: recreate `cheese-ecr-pull`; then [docs/image-pulls.md](docs/image-pulls.md) |
+| `ImagePullBackOff` at install, `403` / `denied` | pull Secret made with the raw key, not the role profile | recreate it with `--profile dmch-cheese` |
+| sync Job: `the pull role was not assumed`, `download of … failed`, `AccessDenied` | wrong or deactivated key; a library your key does not cover; wrong `bucket` / `prefix` | `aws sts get-caller-identity --profile dmch-cheese`; check the bucket and `prefix: ""`; else contact DeepMedChem |
+| sync Job: `manifest sha256 … the release says …` | a folder on the volume, or the source, does not match the release | never edit release folders; contact DeepMedChem |
+| sync Job: `is not signed (no manifest.sig)` | incomplete release data at the source | stop; contact DeepMedChem |
+| licence errors (fingerprint, product, `409`, `401`, `403 … kube-system`, server unreachable) | | [docs/licensing-agent.md](docs/licensing-agent.md#when-it-goes-wrong) |
+| `platform` Running, `/health/ready` 503 for long | warm-up (~30 min for the full set) | wait; worry only past the 2 h startup probe |
+| `platform` `OOMKilled`, restarts in warm-up | memory below the libraries' peak | raise `platform.resources` (request = limit); check node allocatable |
+| `platform` `Pending` | no node with that much free memory, or the RWO volume is on another node | `kubectl -n cheese describe pod -l app.kubernetes.io/component=platform`; bigger node or RWX |
+| the no-egress check connects | the network plugin ignores NetworkPolicy | enable enforcement (EKS: VPC CNI network policy) |
+| `helm pull` from GHCR: `unauthorized` | the chart is not public | use the `.tgz` from your onboarding pack |
+| UI 502/504 on long searches; `helm` timeout | ingress read timeout; Helm's 5-minute default | controller timeout ≥ 600 s; `--timeout 2h` |
 
 ## Upgrading from chart 0.x
 
@@ -199,9 +329,10 @@ of them, naming the key.
 k8s/
   charts/cheese/            the chart; values.yaml (reference), values-minimal.yaml, values-quickstart.yaml
   tests/render.sh           lint, renders, kubeconform and render-guard tests (CI: k8s-chart workflow)
-  docs/                     architecture, data volume, licensing, production checklist, partner deployment
+  docs/                     architecture, data volume, image pulls, licensing, production checklist, partner deployment
   local-dev/                kind test cluster
   manifests/base/           namespace and image-pull Secret examples
+  manifests/ecr-refresh/    CronJob that renews the image pull Secret
 ```
 
 A released chart contains `charts/cheese/release.yaml` (format `onprem-release/1`),

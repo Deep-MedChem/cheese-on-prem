@@ -30,17 +30,10 @@ can download what you are already licensed for.
 
 ## 1. Secrets
 
-```bash
-kubectl create namespace cheese
-cheese aws-auth --target k8s --namespace cheese      # writes cheese-aws-credentials after checking the key
-kubectl -n cheese create secret docker-registry cheese-ecr-pull \
-  --docker-server=815935788477.dkr.ecr.us-east-1.amazonaws.com --docker-username=AWS \
-  --docker-password="$(aws ecr get-login-password --region us-east-1 --profile dmch-cheese)"
-kubectl -n cheese create secret generic dmch-license-key --from-literal=licenseKey='DMCH-…'
-```
-
-`--profile` is required: the key cannot call ECR directly. Profile setup and the
-12-hour pull-token expiry: [README, Credentials](../README.md#1-credentials).
+The AWS profile and the three Secrets (`cheese-aws-credentials`,
+`cheese-ecr-pull`, `dmch-license-key`), every key read with `read -rs`:
+[README, Credentials](../README.md#1-credentials). The pull Secret expires after
+12 hours: keep it fresh or mirror the images ([image-pulls.md](image-pulls.md)).
 
 ## 2. Install
 

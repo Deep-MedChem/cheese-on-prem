@@ -115,10 +115,6 @@ spec:
             - name: CHEESE_USAGE_COUNTERS_PATH
               value: {{ printf "%s/%s" (trimSuffix "/" $root.Values.data.mountPath) (trimPrefix "/" .) | quote }}
             {{- end }}
-            {{- with $la.fingerprintOverride }}
-            - name: CHEESE_FINGERPRINT_OVERRIDE
-              value: {{ . | quote }}
-            {{- end }}
           {{- if $la.healthPort }}
           ports:
             - name: health

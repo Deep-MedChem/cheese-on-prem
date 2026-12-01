@@ -61,8 +61,15 @@ render released-options "$work/rel" "${minimal[@]}" \
   --set platform.strategy=Recreate --set releaseSync.roleArn= --set releaseSync.endpointUrl=https://s3.mirror.test
 render quickstart "$work/dev" -f "$chart_src/values-quickstart.yaml"
 render released-prefix "$work/rel" "${minimal[@]}" --set releaseSync.prefix=/mirror/v2/
+# The README's site-values example (Install, 2. Your values), placeholders filled in.
+agent_digest="sha256:$(printf 'a%.0s' $(seq 64))"
+awk '/^# my-site.yaml$/{f=1} f&&/^```$/{exit} f' "$here/../README.md" \
+  | sed -E "s/<bucket from your onboarding pack>/example-bucket/; s/sha256:<agent digest[^>]*>/$agent_digest/" >"$work/readme-site-values.yaml"
+render readme-site "$work/rel" -f "$chart_src/values-minimal.yaml" -f "$work/readme-site-values.yaml"
+if grep -q "dmch-licensing-agent@$agent_digest" "$work/readme-site.yaml" && grep -q 'ingressClassName: nginx' "$work/readme-site.yaml"; then
+  pass "readme site values applied"; else bad "readme site values applied"; fi
 
-for name in released-minimal released-upgrade released-defaults released-options quickstart; do
+for name in released-minimal released-upgrade released-defaults released-options quickstart readme-site; do
   if $KUBECONFORM -strict -summary -kubernetes-version "$KUBE_VERSION" <"$work/$name.yaml" >"$work/kc.out" 2>&1; then
     pass "kubeconform $name"
   else
@@ -98,6 +105,7 @@ expect_fail cache-pvc-rolling "needs platform.strategy=Recreate" "$work/rel" "${
   --set platform.cache.type=pvc --set platform.strategy=RollingUpdate
 expect_fail classic-key "CHEESE Classic setting" "$work/rel" "${minimal[@]}" --set database.enabled=true
 expect_fail image-tag-channel "onprem.imageTag is gone" "$work/rel" "${minimal[@]}" --set onprem.imageTag=latest
+expect_fail fingerprint-override "fingerprintOverride is gone" "$work/rel" "${minimal[@]}" --set licensingAgent.fingerprintOverride=x
 expect_fail release-and-values "carries release.yaml" "$work/rel" "${minimal[@]}" -f "$chart_src/values-quickstart.yaml"
 expect_fail unknown-library "no such library" "$work/rel" "${minimal[@]}" --set platform.libraries.nope.enabled=true
 expect_fail no-library "no library selected" "$work/rel" -f "$chart_src/values-minimal.yaml" \

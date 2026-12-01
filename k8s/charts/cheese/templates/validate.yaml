@@ -8,6 +8,9 @@
 {{- if hasKey .Values.onprem "imageTag" -}}
 {{- fail "onprem.imageTag is gone: images come from release.yaml by digest (platform.image.tag only for unreleased checkouts)" -}}
 {{- end -}}
+{{- if hasKey .Values.licensingAgent "fingerprintOverride" -}}
+{{- fail "licensingAgent.fingerprintOverride is gone: the agent no longer reads it; remove it from your values" -}}
+{{- end -}}
 {{- if hasKey .Values.licensingAgent.image "source" -}}
 {{- fail "licensingAgent.image.source is gone: set licensingAgent.image.{registry,repository,tag} instead" -}}
 {{- end -}}
