@@ -27,7 +27,8 @@ tar -xzf cheese-k8s-2026.12.0.tar.gz && cd cheese-k8s-2026.12.0 && sha256sum -c 
 kubectl get nodes -L kubernetes.io/hostname
 cp site.example.yaml site.yaml                # registry, licensed node, libraries
 CHART=(cheese cheese-2026.12.0.tgz -n cheese -f values-offline.yaml -f site.yaml)
-helm template "${CHART[@]}" > rendered.yaml   # the data pins the import reads
+KUBE_VERSION=$(kubectl version -o jsonpath='{.serverVersion.gitVersion}')
+helm template "${CHART[@]}" --kube-version "$KUBE_VERSION" > rendered.yaml   # the data pins the import reads
 ```
 
 Every command below uses `CHART` and `rendered.yaml`. Render again whenever `site.yaml` or the
@@ -89,7 +90,7 @@ folders you selected. Nothing on the media is executed.
 ```bash
 kubectl -n cheese create configmap cheese-import --from-file=import-offline-data \
   --from-file=rendered.yaml --dry-run=client -o yaml | kubectl -n cheese apply -f -
-JOB=$(helm template "${CHART[@]}" --set offline.importMedia=/srv/cheese-core \
+JOB=$(helm template "${CHART[@]}" --kube-version "$KUBE_VERSION" --set offline.importMedia=/srv/cheese-core \
   --set offline.trustedDigest=<core digest> --show-only templates/offline-import.yaml \
   | kubectl -n cheese create -f - -o name)
 until kubectl -n cheese logs -f "$JOB"; do sleep 5; done   # repeats until the container starts; if it never does: kubectl -n cheese get events
@@ -120,7 +121,7 @@ root are refused, so `releases`, `models` and the folders in them must be real d
 ## 5. License the node
 
 ```bash
-JOB=$(helm template "${CHART[@]}" --set offline.identityProbe=true \
+JOB=$(helm template "${CHART[@]}" --kube-version "$KUBE_VERSION" --set offline.identityProbe=true \
   --show-only templates/offline-identity.yaml | kubectl -n cheese create -f - -o name)
 kubectl -n cheese wait --for=condition=complete "$JOB" --timeout=30m
 kubectl -n cheese logs "$JOB"                 # send this identity to DeepMedChem

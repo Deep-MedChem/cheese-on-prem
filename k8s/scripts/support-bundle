@@ -12,7 +12,8 @@ import sys
 
 ROUTES = {"/api/v2/" + name for name in (
     "catalog", "search", "search_substructure", "search_cheese", "search_auto",
-    "validate_selection", "estimate", "sample", "docs", "openapi.json",
+    "usage", "structure_queries:validate", "substructure", "sample", "search_auto:plan",
+    "search_auto:stream", "selections:validate", "selections:estimate", "selections", "docs", "openapi.json",
 )}
 REASONS = {"OOMKilled", "Error", "Completed", "CrashLoopBackOff", "ImagePullBackOff",
            "ErrImagePull", "ContainerCreating", "CreateContainerConfigError",

@@ -6,6 +6,8 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   generateName: cheese-import-
+  labels:
+    app.kubernetes.io/component: cheese-offline-import
 spec:
   backoffLimit: 0
   ttlSecondsAfterFinished: 86400
@@ -57,5 +59,5 @@ spec:
         - name: media
           hostPath: {path: {{ .Values.offline.importMedia | quote }}, type: Directory}
         - name: import
-          configMap: {name: cheese-import}
+          configMap: {name: {{ default "cheese-import" .Values.offline.importConfigMap | quote }}}
 {{- end }}
