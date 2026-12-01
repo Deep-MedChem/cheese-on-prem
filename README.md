@@ -17,6 +17,7 @@ that matches your infrastructure — each is self-contained and has its own guid
 | | Install | Guide | Use it when |
 |---|---|---|---|
 | <kbd>🐳 compose</kbd> | **Docker Compose on a single host** | **[docs/compose-install.md](docs/compose-install.md)** | The standard install. You have a VM or physical server and want the whole platform running with one command. Start here unless you specifically need Kubernetes. |
+| **Offline Kubernetes** | **Private registry and offline licence** | **[Disconnected installation](k8s/docs/airgap.md)** | Import private OCI images into Artifactory, seed selected libraries on a PVC and run entirely inside your network. |
 | <kbd>☸️ k8s</kbd> | **CHEESE V2 on Kubernetes (Helm chart)** | **[k8s/README.md](k8s/README.md)** | You already run a Kubernetes cluster and want the V2 search platform deployed into it with your existing storage, ingress and secret management. |
 | <kbd>📦 v2 offline</kbd> | **CHEESE V2 from an offline bundle** | **[docs/v2-offline.md](docs/v2-offline.md)** | Air-gapped host: the V2 search stack, signed releases and the CLI arrive as one verified bundle; `cheese v2 start/status/stop/update`. No network or credentials needed. |
 

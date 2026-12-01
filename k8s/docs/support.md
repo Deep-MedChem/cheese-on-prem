@@ -1,9 +1,9 @@
 # Local diagnostics and usage counts
 
-Run the following command on a workstation with Python 3 and read access to Pods and Pod logs in the CHEESE namespace. Select the same context and release used for the installation.
+From the unpacked Kubernetes kit (or the repository’s `k8s/scripts` directory), run the following command on a workstation with Python 3 and read access to Pods and Pod logs in the CHEESE namespace. Select the same context and release used for the installation.
 
 ```bash
-./k8s/scripts/support-bundle --context "$KUBE_CONTEXT" --namespace cheese \
+./support-bundle --context "$KUBE_CONTEXT" --namespace cheese \
   --release cheese --since 24h --output cheese-support.json
 python3 -m json.tool cheese-support.json
 ```

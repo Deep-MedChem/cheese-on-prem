@@ -4,6 +4,8 @@ One Helm chart, `charts/cheese`, runs the CHEESE search platform in your
 cluster: the search API, the search UI, the licence agent and a job that fetches
 the search libraries onto your storage.
 
+For an air-gapped site or private Artifactory mirror, follow the [disconnected installation guide](docs/airgap.md). That profile uses two containers, a preloaded volume and a node-bound licence. The connected profile below uses the licensing agent and S3.
+
 ## What runs, and what leaves the cluster <kbd>👤 start here</kbd>
 
 | Pod | Image | Talks to |
