@@ -188,6 +188,10 @@ spec:
                   echo "ERROR: $dst holds manifest sha256 $got, the release says $want; release folders are immutable" >&2
                   rc=1; continue
                 fi
+                if [ -e "$dst" ]; then
+                  echo "ERROR: $dst exists without manifest.json (an unfinished copy?); move it away and run again" >&2
+                  rc=1; continue
+                fi
                 part="$(dirname "$dst")/.partial.$(basename "$dst")"
                 mkdir -p "$part"
                 echo "fetch    s3://$BUCKET/$src/ -> $dst"
