@@ -8,11 +8,15 @@ real `docker compose config` when Docker is available.
 
 import base64
 import functools
+import gzip
 import hashlib
 import http.server
 import json
 import os
 import shutil
+import io
+import runpy
+from types import SimpleNamespace
 import socket
 import stat
 import subprocess
@@ -221,6 +225,127 @@ class OfflineBundleTest(unittest.TestCase):
         self.assertEqual(meta["created_utc"], "2027-01-15T08:00:00Z")
         self.assertTrue(os.access(bundle / "install.sh", os.X_OK))
         self.assertFalse((self.tmp / "bundle.partial").exists())
+
+    def test_customer_bundle_signature_and_mount_contract(self):
+        payload = self.payload()
+        missing = self.build(payload, extra=("--customer-licensed",), check=False)
+        self.assertIn("models/manifest.sig", missing.stderr)
+        manifests = list(payload.rglob("manifest.json"))
+        for manifest in manifests:
+            self.run_cmd("openssl", "pkeyutl", "-sign", "-inkey", self.tmp / "release.key",
+                         "-rawin", "-in", manifest, "-out", manifest.with_suffix(".sig"))
+        verifier = [os.sys.executable, "-I", REPO / "v2/verify-releases.py", *manifests]
+        self.run_cmd(*verifier, env={"RELEASE_PUBLIC_KEY_B64": self.key})
+        bundle, digest = self.build(payload, extra=("--customer-licensed",))
+        self.assertIn("required for customer", self.install(bundle, digest, "--skip-preflight", check=False).stderr)
+        self.install(bundle, digest)
+        checks = [call for call in self.docker_calls() if call[0] == "run"]
+        self.assertIn("/payload/models/manifest.json", checks[-1])
+        (payload / "models/manifest.json").write_text("changed")
+        self.assertNotEqual(self.run_cmd(*verifier, env={"RELEASE_PUBLIC_KEY_B64": self.key}, check=False).returncode, 0)
+        host_id = self.tmp / "fixture-host-id"
+        host_id.write_text("test-only-host-id")
+        with (self.prefix / "config/v2.conf").open("a") as conf:
+            conf.write(f"CHEESE_V2_MACHINE_ID_FILE={host_id}\n")
+        self.cheese("status")
+        cli = self.prefix / "current/cli/v2"
+        rendered = subprocess.check_output([
+            REAL_DOCKER, "compose", "-f", cli / "compose.yaml", "-f", cli / "compose.customer.yaml",
+            "--env-file", self.prefix / "state/runtime.env", "config", "--format", "json",
+        ])
+        services = json.loads(rendered)["services"]
+        for name, service in services.items():
+            mounts = {v["target"]: v for v in service.get("volumes", [])}
+            if name == "backend":
+                for target, source in {"/licenses": self.prefix / "config/licenses", "/etc/machine-id": host_id}.items():
+                    self.assertEqual(mounts[target]["source"], str(source))
+                    self.assertTrue(mounts[target]["read_only"])
+            else:
+                self.assertNotIn("/licenses", mounts)
+                self.assertNotIn("/etc/machine-id", mounts)
+
+    def test_customer_legacy_media_verifies_data_and_limits_engine_mounts(self):
+        indexes = self.tmp / "index volume"
+        root = indexes / "zinc15"
+        for name in ("smiles_clusters", "clusters", "centroid_index"):
+            (root / name).mkdir(parents=True)
+        for name in ("numlines.txt", "espsim_cluster_sizes.txt", "shapesim_cluster_sizes.txt", "tanimoto_cluster_sizes.txt"):
+            (root / name).write_text("1\n")
+        smiles = root / "smiles_clusters" / "sample.txt.gz"
+        with gzip.open(smiles, "wt") as file:
+            file.write("CCO\tTEST-1\n")
+        (indexes / "unselected").mkdir()
+        profile = self.tmp / "site.tsv"
+        profile.write_text("legacy_clustered\tZINC15\tzinc15\n")
+        media = self.tmp / "legacy"
+        ref = "registry.test/cheese-database@sha256:" + "d" * 64
+        self.docker_state(registry={ref: {"id": "sha256:" + "e" * 64}})
+        result = self.run_cmd(REPO / "v2/build-legacy-media", "--image", ref, "--indexes", indexes,
+                              "--output", media, "--library-profile", profile)
+        self.assertEqual((media / "libraries.tsv").read_text(), "ZINC15\tzinc15\n")
+        self.assertIn('ZINC15: "\\t"', (media / "engine.yaml").read_text())
+        legacy_digest = result.stdout.strip().split("=")[-1]
+        bundle, digest = self.build(self.payload())
+        self.install(bundle, digest)
+        license_file = self.tmp / "fixture-license.json"
+        license_file.write_text('{"fixture":true}')
+        enable = ("legacy-enable", "--bundle", media, "--indexes", indexes, "--license", license_file,
+                  "--trusted-digest", legacy_digest)
+        self.cheese(*enable)
+        self.cheese("status")
+        settings = dict(line.split("=", 1) for line in (self.prefix / "config/legacy.env").read_text().splitlines())
+        cli = self.prefix / "current/cli/v2"
+        rendered = subprocess.check_output([
+            REAL_DOCKER, "compose", "-f", cli / "compose.yaml", "-f", cli / "compose.legacy-local.yaml",
+            "-f", Path(settings["MEDIA"]) / "mounts.yaml", "--env-file", self.prefix / "state/runtime.env",
+            "config", "--format", "json",
+        ])
+        config = json.loads(rendered)
+        db = config["services"]["legacy-db"]
+        self.assertEqual(set(db["networks"]), {"legacy"})
+        self.assertTrue(config["networks"]["legacy"]["internal"])
+        self.assertNotIn("ports", db)
+        self.assertEqual({v["target"] for v in db["volumes"]}, {"/indexes/zinc15", "/engine.yaml", "/site-license.json"})
+        self.assertTrue(all(v["read_only"] for v in db["volumes"]))
+        self.assertNotIn("legacy", config["services"]["backend"]["networks"])
+        # Private-source control media pin the exact S3 versions. Transfer the
+        # fixture once to a fresh volume, then verify the independent receipt offline.
+        assets = {str(f.relative_to(indexes)): f.read_bytes() for f in root.rglob("*") if f.is_file()}
+        assets["zinc15/centroid_index/espsim.faiss"] = b"fixture center"
+        assets["zinc15/clusters/group.faiss"] = b"fixture cluster"
+        names = {path: {"Key": path, "VersionId": "null", "ETag": '"abc"', "Size": len(data), "IsLatest": True}
+                 for path, data in assets.items()}
+        class FixtureS3:
+            def get_bucket_versioning(_, **kwargs):
+                return {"Status": "Enabled"}
+            def get_paginator(_, op):
+                return SimpleNamespace(paginate=lambda **kwargs: [{"Versions": list(names.values())}])
+            def get_object(_, Key, VersionId, IfMatch, **kwargs):
+                self.assertEqual((VersionId, IfMatch), ("null", '"abc"'))
+                return {"VersionId": VersionId, "ETag": IfMatch, "ContentLength": len(assets[Key]), "Body": io.BytesIO(assets[Key])}
+        gzip_key = "zinc15/smiles_clusters/sample.txt.gz"
+        assets[gzip_key] = gzip.compress(b"CCO\tTEST-1\n" + os.urandom(256))
+        names[gzip_key]["Size"] = len(assets[gzip_key])
+        bridge = runpy.run_path(REPO / "v2/legacy-s3")
+        remote = self.tmp / "versioned-source"
+        bridge["inventory"](SimpleNamespace(bucket="fixture", library_profile=profile, output=remote, jobs=1), FixtureS3())
+        sourced_media = self.tmp / "source-control"
+        source_build = self.run_cmd(REPO / "v2/build-legacy-media", "--image", ref, "--s3-inventory", remote,
+                                    "--output", sourced_media, "--library-profile", profile)
+        sourced_digest = source_build.stdout.strip().split("=")[-1]
+        volume = self.tmp / "site volume"
+        bridge["export"](SimpleNamespace(media=sourced_media, trusted_digest=sourced_digest, output=volume, jobs=1), FixtureS3())
+        receipt = next(volume.glob("indexes-*.sha256"))
+        receipt_digest = hashlib.sha256(receipt.read_bytes()).hexdigest()
+        site_args = ("legacy-enable", "--bundle", sourced_media, "--indexes", volume, "--license", license_file,
+                     "--trusted-digest", sourced_digest, "--index-receipt", receipt, "--index-digest")
+        self.assertIn("receipt digest", self.cheese(*site_args, "0" * 64, check=False).stderr)
+        self.cheese(*site_args, receipt_digest)
+        self.cheese("legacy-disable")
+        self.assertFalse((self.prefix / "config/legacy.env").exists())
+        (root / "numlines.txt").write_text("2\n")
+        self.assertIn("index checksum verification failed", self.cheese(*enable, check=False).stderr)
+        self.assertFalse((self.prefix / "config/legacy.env").exists())
 
     def test_site_profile_selects_only_requested_v2_releases(self):
         profile = self.tmp / "site profile.tsv"

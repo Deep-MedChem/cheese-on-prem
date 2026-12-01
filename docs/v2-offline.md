@@ -8,9 +8,9 @@ unchanged; V2 lives under `cheese v2 ...`.
 
 | | |
 |---|---|
-| UI | `http://127.0.0.1:18780/` |
+| Site URL for browser and Python SDK, including the optional legacy catalog | `http://127.0.0.1:18780/` |
 | Installed editor revision and file hashes | `http://127.0.0.1:18780/ketcher/build-info.json` |
-| API | `http://127.0.0.1:18781/` (`/health/live`, `/health/ready`, `/api/v2/docs`) |
+| Direct V2 backend | `http://127.0.0.1:18781/` (`/health/live`, `/health/ready`, `/api/v2/docs`) |
 | Host requirements | Linux, bash, coreutils, Docker Engine with the compose v2 plugin |
 
 ---
@@ -155,7 +155,7 @@ If the bundle includes the SDK wheelhouse:
 
 ```bash
 cheese v2 sdk-install --venv ~/cheese-sdk --python python3.11
-~/cheese-sdk/bin/python -c 'import deepmedchem as dmc; print(dmc.Client(api_url="http://127.0.0.1:18781", on_prem=True).catalog())'
+~/cheese-sdk/bin/python -c 'import deepmedchem as dmc; print(dmc.Client(api_url="http://127.0.0.1:18780", on_prem=True).catalog())'
 ```
 
 It installs with `--no-index --require-hashes` from the bundled wheels only.
@@ -312,7 +312,7 @@ to `backend.env` and run `cheese v2 start` to apply them.
 | The whole bundle | `SHA256SUMS` lists every file; its sha256 (`BUNDLE_DIGEST`) is the **external trust anchor** delivered out of band. The bundle itself is not signed. Files not listed, symlinks and unsafe paths are rejected. |
 | Database releases | Ed25519-signed (`manifest.sig`). Checked by the CLI inside the new backend image before cutover, and again by the backend at every start, together with every file hash the manifest declares. |
 | The release public key | Trusted through the anchor; its sha256 is **pinned** at first install. A different key on update needs `--accept-release-key`. |
-| Models | Not signed: `MODEL_MANIFEST_SHA256` (from the anchored bundle) pins `models/manifest.json`, which pins every model file; the backend verifies them at start. |
+| Models | Customer bundles require an Ed25519-signed model manifest. For every bundle the trusted digest pins the model manifest and the backend verifies its model-file hashes at startup. |
 | Images | `docker load` result must have the exact image IDs (content digests) recorded in the anchored `bundle.env`; they are then tagged `cheese-v2/{backend,ui}:<digest12>`. |
 | The CLI | Inside the anchored bundle; on install, check it with the trust bootstrap above. On update, the already-installed CLI verifies the new bundle before any of its code runs. |
 
@@ -377,7 +377,55 @@ cheese download-dbs --dest /srv/cheese-legacy --library-profile /path/to/site.ts
 This uses Classic's existing S3 credentials, disk-space estimate and engine
 registration. A profile containing only V2 rows skips the legacy download.
 
-### Connect the optional clustered search engine
+### Compiled customer backend
+
+Use `v2/build-offline-bundle --customer-licensed` with the compiled customer backend, the signed library manifests and a signed model manifest. Installation verifies each detached Ed25519 signature inside an isolated container using the bundled release public key. The verifier can run before a licence has been issued.
+
+After installing the trusted bundle, run `cheese v2 machine-id` for an offline licence or `cheese v2 fingerprint` for activation. The backend reads the host's stable `/etc/machine-id` through a read-only mount. Sites using a different stable identity file can set an absolute `CHEESE_V2_MACHINE_ID_FILE` in `config/v2.conf`.
+
+Place the issued offline licence at `<prefix>/config/licenses/license.json`. A site-managed licensing agent can maintain `<prefix>/config/licenses/agent/license.json` instead. Grant the container UID 10001 read access and directory traversal in this directory. The host's parent `config` directory is private. Run `cheese v2 verify-license`, then `cheese v2 start`. Site licences stay outside release media and support archives.
+
+### Air-gapped clustered indexes
+
+The baseline site profile includes eight synthon and six in-stock V2 libraries. The optional supplement adds the seven selected clustered catalogs, or a smaller site selection. The complete indexed volume is approximately 4.74 TB. The site can attach a read-only local disk or a locally reachable mounted filesystem. The Classic search model weights are included in the licensed customer engine image.
+
+On the connected producer, place the completed, immutable delivery folders in `/srv/export/indexes`. Build the control media alongside them, using the approved customer engine's registry digest. Run on the storage host so indexing and checksum verification do not traverse a WAN.
+
+```bash
+v2/build-legacy-media --image "$CUSTOMER_LEGACY_IMAGE_DIGEST_REF" \
+  --indexes /srv/export/indexes --output /srv/export/legacy-control \
+  --library-profile config/cheese-dev-libraries.tsv
+```
+
+The command saves the engine image, selection, engine configuration and SHA-256 of every selected index file. Deliver the control directory and selected index trees on customer media. Supply its printed `LEGACY_DIGEST` through the same independent channel used for the base bundle digest.
+
+For a private versioned S3 source, a distributor can prepare the control kit without reading or duplicating the full index volume. The connected distributor needs Python 3.11+, boto3, regional object access and permission to list object versions and read pinned versions. Inventory records the version, ETag and length of each selected object, including pre-versioning objects with a pinned null version and ETag. Uploads and deletions after the inventory cannot silently replace a pinned object.
+
+```bash
+v2/legacy-s3 inventory --bucket "$INDEX_BUCKET" --output /srv/export/inventory
+v2/build-legacy-media --image "$CUSTOMER_LEGACY_IMAGE_DIGEST_REF" \
+  --s3-inventory /srv/export/inventory --output /srv/export/legacy-control
+v2/legacy-s3 export --media /srv/export/legacy-control --trusted-digest "$LEGACY_DIGEST" \
+  --output /mnt/customer-index-volume
+```
+
+The export streams each exact object directly to the destination volume, verifies the response identity and length, and computes a SHA-256 receipt over the bytes. A retry rechecks already exported files against its checkpoint. Give the site its printed receipt and independent `INDEX_DIGEST`. For source-backed control media, append `--index-receipt /mnt/cheese-indexes/indexes-….sha256 --index-digest "$INDEX_DIGEST"` to the activation command below.
+
+On the installed customer host, mount the indexed volume, then run with a CHEESE licence valid for the Classic engine:
+
+```bash
+cheese v2 legacy-enable --bundle /media/cheese/legacy-control --indexes /mnt/cheese-indexes \
+  --license /etc/cheese/legacy-license.json --trusted-digest "$LEGACY_DIGEST"
+cheese v2 start
+```
+
+Activation verifies the complete selected index set before loading the engine image. The operator can remove the control media after activation. Keep the index volume mounted and grant the image's process read access to it and the site licence. The engine is available only on an isolated Docker network shared with the UI. Its clustered API supports Morgan, shape and ESP similarity. Its catalog excludes substructure search and property filters.
+
+Give users the **site URL** shown by `cheese v2 start` (default `http://127.0.0.1:18780`, or its internal HTTPS origin). This origin exposes `/api/v2/catalog` for installed V2 libraries and `/api/legacy/catalog` for installed clustered libraries. When the legacy service is enabled, `POST /api/legacy/search` accepts a single `database_id`, `query_smiles`, `mode` (`morgan`, `shape` or `esp`) and `limit` (1–200). A compatible Python SDK discovers these from the site URL. Port 18781 is the direct V2 backend and serves the 14 baseline catalogs for the reference profile.
+
+Run `cheese v2 legacy-disable` and `cheese v2 start` to remove the engine from the active stack. The site's indexes and signed V2 libraries remain on disk.
+
+### Connect an existing site-owned Classic engine
 
 The seven clustered libraries in the reference profile require approximately
 4.74 TB of local index storage in total. Sites can select fewer. Install the

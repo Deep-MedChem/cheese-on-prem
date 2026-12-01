@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Build the optional customer control media alongside a read-only index volume.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd -P)
+# shellcheck source=scripts/_library-profile
+source "$repo/scripts/_library-profile"
+# shellcheck source=scripts/_engine-config
+source "$repo/scripts/_engine-config"
+die() { echo "ERROR: $*" >&2; exit 1; }
+image="" indexes="" inventory="" output="" profile="$repo/config/cheese-dev-libraries.tsv"
+while (($#)); do
+  case "$1" in
+    --image) image=${2:?}; shift 2 ;;
+    --indexes) indexes=$(realpath -e "${2:?}"); shift 2 ;;
+    --s3-inventory) inventory=$(realpath -e "${2:?}"); shift 2 ;;
+    --output) output=$(realpath -m "${2:?}"); shift 2 ;;
+    --library-profile) profile=${2:?}; shift 2 ;;
+    -h|--help) echo "Usage: $0 --image REPO@sha256:DIGEST (--indexes DIR | --s3-inventory DIR) --output DIR [--library-profile FILE]"; exit ;;
+    *) die "unknown argument $1" ;;
+  esac
+done
+[[ "$image" =~ ^[A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}$ ]] || die "supply a customer engine image pinned by registry digest"
+[[ -n "$output" && ! -e "$output" ]] || die "supply a new output directory"
+[[ -d "$indexes" && -z "$inventory" || -d "$inventory" && -z "$indexes" ]] || die "choose local indexes or a pinned S3 inventory"
+rows=$(library_profile_rows "$profile" classic)
+[[ -n "$rows" ]] || die "no legacy libraries selected"
+allowed=$(library_profile_rows "$repo/config/cheese-dev-libraries.tsv" classic)
+mkdir -p "$(dirname "$output")"
+stage=$(mktemp -d "$output.partial.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+printf '%s\n' "$rows" >"$stage/libraries.tsv"
+cfg="$stage/engine.yaml"
+sed '/^OUTPUT_DIRECTORIES:/,$d' "$repo/config/cheese_config_file.yaml.template" >"$cfg"
+printf 'OUTPUT_DIRECTORIES:\nINDEX_TYPES:\nDELIMITERS:\n' >>"$cfg"
+folders=()
+while IFS=$'\t' read -r id folder; do
+  grep -Fxq "$id"$'\t'"$folder" <<<"$allowed" || die "unrecognized legacy library $id / $folder"
+  if [[ -n "$inventory" ]]; then
+    delimiter=$(python3 - "$inventory/source.json" "$id" "$folder" <<'PYCODE'
+import json
+import sys
+with open(sys.argv[1]) as file:
+    rows = json.load(file)["libraries"]
+matches = [row for row in rows if (row["id"], row["folder"]) == tuple(sys.argv[2:])]
+if len(matches) != 1 or min(matches[0]["bytes"], matches[0]["files"]) <= 0:
+    sys.exit("source inventory lacks the selected library")
+print(matches[0]["delimiter"])
+PYCODE
+)
+  else
+    root="$indexes/$folder"
+    [[ -d "$root" && ! -L "$root" ]] || die "missing index directory for $id"
+    for dir in centroid_index clusters smiles_clusters; do
+      [[ -d "$root/$dir" ]] || die "$id is missing $dir"
+    done
+    for file in numlines.txt espsim_cluster_sizes.txt shapesim_cluster_sizes.txt tanimoto_cluster_sizes.txt; do
+      [[ -s "$root/$file" ]] || die "$id is missing $file"
+    done
+    grep -Eq '^[1-9][0-9]*$' "$root/numlines.txt" || die "$id has an invalid row count"
+    # detect_delimiter stops reading the sampled gzip as soon as it finds a row.
+    delimiter=$(set +o pipefail; detect_delimiter "$root" clustered)
+  fi
+  case "$delimiter" in tab) delimiter='"\t"' ;; comma) delimiter='","' ;; *) die "cannot detect SMILES/vendor separator for $id" ;; esac
+  set_config_entry "$id" "\"/indexes/$folder\"" OUTPUT_DIRECTORIES "$cfg"
+  set_config_entry "$id" '"clustered"' INDEX_TYPES "$cfg"
+  set_config_entry "$id" "$delimiter" DELIMITERS "$cfg"
+  folders+=("$folder")
+done <<<"$rows"
+# The image contains the customer embedding/property checkpoints. No registry
+# login or model download is needed at the installation site.
+if ! docker image inspect "$image" >/dev/null 2>&1; then docker pull "$image" >&2; fi
+image_id=$(docker image inspect --format '{{.Id}}' "$image")
+[[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid Docker image ID"
+printf 'IMAGE_REF=%s\nIMAGE_ID=%s\n' "$image" "$image_id" >"$stage/engine.env"
+docker save -o "$stage/engine.tar" "$image_id"
+if [[ -n "$inventory" ]]; then
+  cp "$inventory"/{source.json,indexes.s3.tsv.gz} "$stage/"
+  # Ensure the inventory has exactly these rows (in either order). An
+  # unintended extra index must not enter the transfer or installation.
+  python3 - "$stage" <<'PYCODE'
+import json
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+rows = json.loads((root / "source.json").read_text())["libraries"]
+provided = sorted(f"{row['id']}\t{row['folder']}" for row in rows)
+if provided != sorted((root / "libraries.tsv").read_text().splitlines()):
+    sys.exit("S3 inventory does not match the selected site profile")
+PYCODE
+  (cd "$stage" && sha256sum engine.env engine.tar engine.yaml indexes.s3.tsv.gz libraries.tsv source.json >SHA256SUMS)
+else
+  echo "Hashing selected immutable index trees on $indexes..." >&2
+  (
+    cd "$indexes"
+    for folder in "${folders[@]}"; do
+      bad=$(find "$folder" ! -type d ! -type f -print -quit)
+      [[ -z "$bad" ]] || die "$folder contains a symlink or special file"
+      find "$folder" -type f -print0
+    done | LC_ALL=C sort -z | xargs -0 -r sha256sum
+  ) >"$stage/indexes.sha256"
+  [[ -s "$stage/indexes.sha256" ]] || die "empty index inventory"
+  (cd "$stage" && sha256sum engine.env engine.tar engine.yaml indexes.sha256 libraries.tsv >SHA256SUMS)
+fi
+digest=$(sha256sum "$stage/SHA256SUMS" | cut -d' ' -f1)
+mv -T "$stage" "$output"
+trap - EXIT
+printf 'LEGACY_DIGEST=sha256:%s\n' "$digest"
