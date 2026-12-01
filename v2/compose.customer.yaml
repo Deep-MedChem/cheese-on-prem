@@ -1,0 +1,18 @@
+# Read-only site inputs for the compiled customer backend only.
+services:
+  backend:
+    environment:
+      DMC_HOST_ID_FILE: /etc/machine-id
+    volumes:
+      - type: bind
+        source: ${CHEESE_V2_CONFIG_DIR:?}/licenses
+        target: /licenses
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CHEESE_V2_MACHINE_ID_FILE:?}
+        target: /etc/machine-id
+        read_only: true
+        bind:
+          create_host_path: false

@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Inventory immutable object versions or export those versions to an offline index volume."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import csv
+import gzip
+import fcntl
+import hashlib
+import itertools
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def selected_rows(profile):
+    with profile.open() as handle:
+        return [(cols[1], cols[2]) for line in handle if (cols := line.rstrip("\n").split("\t"))[0] == "legacy_clustered"]
+
+
+def relative_parts(key):
+    parts = key.split("/")
+    if any(not p or p in {".", ".."} or any(c in p for c in "\t\r\n\\") for p in parts):
+        raise ValueError(f"unsafe index key: {key!r}")
+    return parts
+
+
+def inventory(args, s3):
+    profile = Path(__file__).resolve().parents[1] / "config/cheese-dev-libraries.tsv"
+    selected = selected_rows(args.library_profile or profile)
+    if not selected or len(selected) != len(set(selected)) or not set(selected).issubset(selected_rows(profile)):
+        raise ValueError("use a non-empty subset of the reference legacy libraries")
+    if s3.get_bucket_versioning(Bucket=args.bucket).get("Status") != "Enabled":
+        raise ValueError("the index source must have versioning enabled")
+    args.output.parent.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
+        stage = Path(temp)
+        def one(row):
+            db, folder = row
+            prefix = folder + "/"
+            seen = set()
+            sample = None
+            count = size = 0
+            with (stage / folder).open("w") as out:
+                pages = s3.get_paginator("list_object_versions").paginate(Bucket=args.bucket, Prefix=prefix)
+                for page in pages:
+                    for obj in page.get("Versions", []):
+                        key = obj["Key"]
+                        if not obj["IsLatest"] or key.endswith("/"):
+                            continue
+                        parts = relative_parts(key)
+                        if len(parts) < 2 or parts[0] != folder:
+                            raise ValueError(f"unexpected prefix for {key}")
+                        etag = obj["ETag"].strip('"')
+                        version = obj["VersionId"]
+                        if not version or any(c in version + etag for c in "\r\n\t"):
+                            raise ValueError(f"invalid version metadata for {key}")
+                        out.write(f"{key}\t{version}\t{etag}\t{obj['Size']}\n")
+                        count += 1
+                        size += obj["Size"]
+                        seen.add(parts[1])
+                        if sample is None and parts[1] == "smiles_clusters" and key.endswith(".txt.gz") and obj["Size"] > 100:
+                            with closing(s3.get_object(Bucket=args.bucket, Key=key, VersionId=version, IfMatch=obj["ETag"])["Body"]) as body:
+                                with gzip.GzipFile(fileobj=body) as data:
+                                    line = data.readline(8192)
+                            if b"\t" in line:
+                                sample = "tab"
+                            elif b"," in line:
+                                sample = "comma"
+            required = {"numlines.txt", "centroid_index", "clusters", "smiles_clusters", *(f"{m}_cluster_sizes.txt" for m in ("espsim", "shapesim", "tanimoto"))}
+            if required - seen or sample is None:
+                raise ValueError(f"{db}: incomplete clustered source or unknown delimiter ({required - seen})")
+            return {"id": db, "folder": folder, "files": count, "bytes": size, "delimiter": sample}
+        with ThreadPoolExecutor(max_workers=min(len(selected), args.jobs)) as executor:
+            summary = list(executor.map(one, selected))
+        with (stage / "indexes.s3.tsv.gz").open("wb") as file, gzip.GzipFile(fileobj=file, mode="wb", mtime=0) as out:
+            for _, folder in selected:
+                with (stage / folder).open("rb") as part:
+                    shutil.copyfileobj(part, out)
+                (stage / folder).unlink()
+        (stage / "source.json").write_text(json.dumps({"format": 1, "bucket": args.bucket, "libraries": summary}, indent=2) + "\n")
+        os.rename(stage, args.output)
+        print(f"Inventoried {sum(r['files'] for r in summary)} objects, {sum(r['bytes'] for r in summary)} bytes")
+
+
+def export(args, s3):
+    media = args.media.resolve()
+    digest = args.trusted_digest.removeprefix("sha256:")
+    if sha(media / "SHA256SUMS") != digest:
+        raise ValueError("incorrect control media digest")
+    sums = {line[66:]: line[:64] for line in (media / "SHA256SUMS").read_text().splitlines()}
+    for name in ("source.json", "indexes.s3.tsv.gz"):
+        if sha(media / name) != sums.get(name):
+            raise ValueError(f"incorrect {name} checksum")
+    source = json.loads((media / "source.json").read_text())
+    root = args.output.resolve()
+    root.mkdir(exist_ok=True, parents=True)
+    # Serialize every export on this volume, including different release kits.
+    # A legitimate resume can overwrite its own partial or damaged files only.
+    with (root / ".cheese-export.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        marker = root / ".cheese-export-digest"
+        if marker.is_file():
+            if marker.read_text().strip() != digest:
+                raise ValueError("this volume belongs to a different source kit")
+        elif any(path.name != ".cheese-export.lock" for path in root.iterdir()):
+            raise ValueError("use a new empty directory for a site index export")
+        else:
+            marker.write_text(digest + "\n")
+        export_objects(s3, media, root, source, digest, args.jobs)
+
+
+def export_objects(s3, media, root, source, digest, jobs):
+    allowed = {r["folder"] for r in source["libraries"]}
+    # Keep restart metadata outside the indexed folders and bind it to this kit.
+    state = sqlite3.connect(root / f".export-{digest}.sqlite")
+    state.execute("CREATE TABLE IF NOT EXISTS done (path TEXT PRIMARY KEY, sha TEXT NOT NULL)")
+    def fetch(row):
+        key, version, etag, size = row
+        parts = relative_parts(key)
+        if parts[0] not in allowed:
+            raise ValueError(f"unlisted library in {key}")
+        path = root.joinpath(*parts)
+        path.parent.mkdir(exist_ok=True, parents=True)
+        if path.resolve() != path or not path.is_relative_to(root):
+            raise ValueError(f"unsafe output path for {key}")
+        # A partial transfer is never exposed under the final name.
+        response = s3.get_object(Bucket=source["bucket"], Key=key, VersionId=version, IfMatch=f'"{etag}"', ChecksumMode="ENABLED")
+        with closing(response["Body"]) as body:
+            if response.get("VersionId", "null") != version or response["ETag"].strip('"') != etag or response["ContentLength"] != int(size):
+                raise ValueError(f"object identity differs for {key}")
+            algorithm = hashlib.sha256()
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+                temp = Path(out.name)
+                try:
+                    for block in iter(lambda: body.read(4 << 20), b""):
+                        out.write(block)
+                        algorithm.update(block)
+                    length = out.tell()
+                    if length != int(size):
+                        raise ValueError(f"incomplete object {key}")
+                    out.close()
+                    temp.chmod(0o644)
+                    os.replace(temp, path)
+                finally:
+                    temp.unlink(missing_ok=True)
+        return key, algorithm.hexdigest()
+    receipt = root / f"indexes-{digest}.sha256"
+    with gzip.open(media / "indexes.s3.tsv.gz", "rt") as file, receipt.with_suffix(".partial").open("w") as out, ThreadPoolExecutor(max_workers=jobs) as executor:
+        rows = csv.reader(file, delimiter="\t", quoting=csv.QUOTE_NONE)
+        for batch in iter(lambda: list(itertools.islice(rows, jobs * 4)), []):
+            pending = []
+            for row in batch:
+                key = row[0]
+                known = state.execute("SELECT sha FROM done WHERE path=?", (key,)).fetchone()
+                if known and (root / key).is_file() and sha(root / key) == known[0]:
+                    out.write(f"{known[0]}  {key}\n")
+                else:
+                    pending.append(row)
+            for key, checksum in executor.map(fetch, pending):
+                state.execute("INSERT OR REPLACE INTO done VALUES (?, ?)", (key, checksum))
+                out.write(f"{checksum}  {key}\n")
+            state.commit()
+    receipt.with_suffix(".partial").replace(receipt)
+    state.close()
+    print(f"INDEX_RECEIPT={receipt}\nINDEX_DIGEST=sha256:{sha(receipt)}")
+
+
+def main():
+    import boto3
+    from botocore.config import Config
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    inv = commands.add_parser("inventory")
+    inv.add_argument("--bucket", required=True)
+    inv.add_argument("--library-profile", type=Path)
+    exp = commands.add_parser("export")
+    exp.add_argument("--media", type=Path, required=True)
+    exp.add_argument("--trusted-digest", required=True)
+    for sub in (inv, exp):
+        sub.add_argument("--output", type=Path, required=True)
+        sub.add_argument("--jobs", type=int, default=8, choices=range(1, 65), metavar="1..64")
+    args = parser.parse_args()
+    if args.command == "inventory" and args.output.exists():
+        parser.error("inventory output already exists")
+    client = boto3.client("s3", config=Config(max_pool_connections=args.jobs, retries={"mode": "adaptive", "max_attempts": 8}))
+    (inventory if args.command == "inventory" else export)(args, client)
+
+
+if __name__ == "__main__":
+    main()
