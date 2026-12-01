@@ -151,14 +151,24 @@ without Docker access it still writes the install and host files.
 
 ### Python SDK (optional)
 
-If the bundle includes the SDK wheelhouse:
+Install the SDK from the wheelhouse shipped in the customer bundle. The command uses the bundled wheels with `--no-index --require-hashes`.
 
 ```bash
 cheese v2 sdk-install --venv ~/cheese-sdk --python python3.11
-~/cheese-sdk/bin/python -c 'import deepmedchem as dmc; print(dmc.Client(api_url="http://127.0.0.1:18780", on_prem=True).catalog())'
+source ~/cheese-sdk/bin/activate
 ```
 
-It installs with `--no-index --require-hashes` from the bundled wheels only.
+Open Python in that environment. Replace the example hostname with the site's HTTPS origin. It should route to port 18780, the same origin users open in their browser. On the installation host itself, `http://127.0.0.1:18780` works directly.
+
+```python
+from deepmedchem import Client
+
+with Client(api_url="https://cheese.customer.example") as cheese:
+    libraries = cheese.catalog()["libraries"]
+    print([library["database_id"] for library in libraries])
+```
+
+The customer SDK discovers the database roster from this URL automatically. The complete reference installation advertises eight synthon spaces and six in-stock libraries. Enabling the seven-index supplement produces 21 entries, with the clustered libraries marked `legacy_clustered`. Site subsets advertise their installed selection. Discovery runs against the local gateway without a hosted account, API token or SaaS connection. The direct backend at port 18781 exposes V2 libraries only.
 
 #### Shared Jupyter server
 
