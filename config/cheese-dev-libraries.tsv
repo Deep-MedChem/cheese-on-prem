@@ -1,0 +1,24 @@
+# family	classic_id	asset_id
+# For synthon and in_stock, asset_id is a V2 database_id.
+# For legacy_clustered, asset_id is the separate Classic index folder.
+synthon	CHEMINFINITA-SYNTHON	cheminfinita-2026-02
+synthon	CHEMSPACE-FREEDOM-SYNTHON	freedom-space-5
+synthon	EMOLECULES-EXPLORE-SYNTHON	synple-explore-2025-10
+synthon	EMOLECULES-SYNPLE-SYNTHON	synple-synple-2025-10
+synthon	ENAMINE-REAL-V5A-SYNTHON	enamine-real-v5a
+synthon	MOLECULEONE-D2B-SYNTHON	d2b-spacem1
+synthon	ONEPOT-SYNTHON	onepot-core-2-lite
+synthon	XTALPI-SYNTHON	vast-2026-h2
+in_stock	CHEMSPACE-SCREENING	chemspace-screening
+in_stock	ENAMINE-AA	enamine-aa
+in_stock	MCULE-AA-IN-STOCK	mcule-aa-in-stock
+in_stock	MCULE-IN-STOCK	mcule-in-stock
+in_stock	MCULE-UNNATURAL-AA-IN-STOCK	mcule-unnatural-aa-in-stock
+in_stock	MOLPORT	molport-in-stock
+legacy_clustered	CHEMSPACE-5B-BEYOND-RO5	chemspace_5B_Beyond_Rule_of_5
+legacy_clustered	CHEMSPACE-5B-RO5	chemspace_5B_Rule_of_5
+legacy_clustered	ENAMINE-REAL	enamine_new
+legacy_clustered	MCULE-FULL	mcule_purchasable_full_260509_canonical_clustered
+legacy_clustered	SYNPLE-4B	Synple-4B
+legacy_clustered	XTALPI	xtalpi-09-03-2026
+legacy_clustered	ZINC15	zinc15

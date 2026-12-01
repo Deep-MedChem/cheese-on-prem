@@ -222,6 +222,47 @@ class OfflineBundleTest(unittest.TestCase):
         self.assertTrue(os.access(bundle / "install.sh", os.X_OK))
         self.assertFalse((self.tmp / "bundle.partial").exists())
 
+    def test_site_profile_selects_only_requested_v2_releases(self):
+        profile = self.tmp / "site profile.tsv"
+        profile.write_text("in_stock\tMCULE-IN-STOCK\tmcule-in-stock\nlegacy_clustered\tZINC15\tzinc15\n")
+        payload = self.payload(releases={"mcule-in-stock": "r1", "extra": "r2", "zinc15": "r3"})
+        bundle, digest = self.build(payload, extra=("--library-profile", profile))
+        self.assertEqual([p.name for p in (bundle / "payload/releases").iterdir()], ["mcule-in-stock"])
+        self.assertEqual([row["database_id"] for row in json.loads((bundle / "bundle.json").read_text())["releases"]], ["mcule-in-stock"])
+        self.install(bundle, digest)
+
+    def test_site_profile_fails_on_missing_duplicate_and_unsafe_ids(self):
+        profile = self.tmp / "site.tsv"
+        payload = self.payload()
+        for rows, reason in [
+            ("synthon\tONEPOT-SYNTHON\tonepot-core-2-lite", "V2 releases missing from payload"),
+            ("synthon\tONEPOT-SYNTHON\t../onepot", "invalid database identifier"),
+            ("in_stock\tMCULE-AA-IN-STOCK\tmcule-aa-in-stock\nin_stock\tMCULE-AA-IN-STOCK\tmcule-aa", "duplicate library"),
+        ]:
+            with self.subTest(rows=rows):
+                profile.write_text(rows + "\n")
+                result = self.build(payload, extra=("--library-profile", profile), check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertFalse((self.tmp / "bundle").exists())
+
+    def test_shipped_profile_downloads_only_seven_legacy_prefixes(self):
+        aws = self.tmp / "fakebin/aws"
+        aws.write_text("#!/bin/sh\nif [ \"$1 $2\" = 's3 sync' ]; then echo \"$3\" >> \"$HOME/prefixes\"; fi\n")
+        aws.chmod(0o755)
+        env = {"CHEESE_AWS_ACCESS_KEY_ID": "fixture", "CHEESE_AWS_SECRET_ACCESS_KEY": "fixture", "CHEESE_AWS_RUNNER": "host"}
+        profile = REPO / "config/cheese-dev-libraries.tsv"
+        command = (REPO / "scripts/download-dbs", "--dest", self.tmp / "legacy", "--library-profile", profile, "--dry-run")
+        self.run_cmd(*command, env=env)
+        folders = {prefix.rstrip("/").rsplit("/", 1)[-1] for prefix in (self.home / "prefixes").read_text().splitlines()}
+        self.assertEqual(folders, {
+            "chemspace_5B_Beyond_Rule_of_5", "chemspace_5B_Rule_of_5", "enamine_new",
+            "mcule_purchasable_full_260509_canonical_clustered", "Synple-4B", "xtalpi-09-03-2026", "zinc15",
+        })
+        failed = self.run_cmd(*command, "--all", env=env, check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("mutually exclusive", failed.stderr)
+
     def test_producer_pulls_ui_image_by_digest_and_records_its_revision(self):
         ecr = "815935788477.dkr.ecr.us-east-1.amazonaws.com/on-prem/cheese/cheese-search-ui"
         ref = f"{ecr}@sha256:{'d' * 64}"

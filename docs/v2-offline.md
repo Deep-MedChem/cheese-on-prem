@@ -343,3 +343,30 @@ The integration test builds stand-in images on top of a local backend image,
 signs real releases, installs into a temporary HOME and checks loopback
 access, UI→backend wiring, the absence of internet egress, read-only data and
 the in-image signature check. It removes everything it created.
+
+## Select libraries for a site
+
+The producer can build a site bundle from a larger signed payload. Start from
+`config/cheese-dev-libraries.tsv`, copy it to a site file, and remove any rows
+the installation should omit. Rows are tab-separated. Each gives the library
+family, hosted Classic ID, and V2 database ID or Classic delivery folder.
+The reference profile contains the eight synthon spaces and six in-stock
+libraries from CHEESE develop plus seven selected legacy enumerations.
+
+Pass `--library-profile /path/to/site.tsv` to `v2/build-offline-bundle`.
+The producer requires one signed release directory for every selected
+`synthon` and `in_stock` ID. It reports missing libraries before saving
+images, and only the selected releases enter the bundle. This is a target
+inventory: a listed ID needs an actual V2 release before it can ship. Omitting
+the flag retains the usual bundle build from all releases in the payload.
+
+On the separately installed Classic engine, the same profile selects only its
+`legacy_clustered` folders. Preview and then fetch the selection:
+
+```bash
+cheese download-dbs --dest /srv/cheese-legacy --library-profile /path/to/site.tsv --dry-run
+cheese download-dbs --dest /srv/cheese-legacy --library-profile /path/to/site.tsv
+```
+
+This uses Classic's existing S3 credentials, disk-space estimate and engine
+registration. A profile containing only V2 rows skips the legacy download.

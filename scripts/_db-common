@@ -66,7 +66,13 @@ DB_ROLE_ARN="${CHEESE_AWS_ROLE_ARN:-arn:aws:iam::815935788477:role/cheese-onprem
 # unrelated internal prefixes — so the catalog is what `configure-dbs` enumerates.
 # Every entry is verified against the bucket at configure time, so a stale
 # catalog surfaces as a warning rather than a silent gap.
-DB_CATALOG="${DB_CATALOG:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../config/databases.catalog}"
+if [ -z "${DB_CATALOG:-}" ]; then
+  DB_CATALOG="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../config/databases.catalog"
+  if [ ! -f "$DB_CATALOG" ] && [ -n "${REPO_FOLDER:-}" ]; then
+    # Classic's installer copies scripts into ~/.local/bin/cheese.
+    DB_CATALOG="$REPO_FOLDER/config/databases.catalog"
+  fi
+fi
 
 # Build an s3:// URI for the bucket, optionally for one database folder.
 db_s3_uri() {
@@ -230,7 +236,8 @@ db_ping() {
 
   # Reading is the right that matters, so prove it against a real prefix.
   local probe
-  probe="$(list_db_dirs 2>/dev/null | head -1)"
+  probe="${1:-}"
+  [ -n "$probe" ] || probe="$(list_db_dirs 2>/dev/null | head -1)"
   if [ -n "$probe" ]; then
     out=$(aws_db s3api list-objects-v2 --bucket "$DB_BUCKET" --prefix "$probe/" \
             --max-keys 1 --query 'KeyCount' --output text 2>&1); rc=$?

@@ -263,8 +263,8 @@ while [[ $# -gt 0 ]]; do
       ;;
     download-dbs)
       shift 1
-      download-dbs $@
-      exit 0
+      download-dbs "$@"
+      exit $?
       ;;
     remove-db)
       shift 1
