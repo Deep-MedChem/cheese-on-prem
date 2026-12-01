@@ -1,0 +1,10 @@
+# The data claim named by data.existingClaim. Size it for the current and previous release.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cheese-data
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: your-storage-class
+  resources:
+    requests: { storage: 500Gi }

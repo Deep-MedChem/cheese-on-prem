@@ -5,7 +5,7 @@
 ```
 <data claim>/
   releases/<database_id>/<release_id>/   manifest.json, manifest.sig, library files (immutable)
-  releases/<database_id>/.partial.<release_id>/   an interrupted download; resumed by the next sync
+  releases/<database_id>/.partial.<release_id>/   an interrupted download (the next sync resumes it, the offline import restarts it)
   models/<model manifest sha256>/        manifest.json + model files (immutable)
 <state claim, or the data claim>/
   licensing/cheese_license_file.json     written by the licence agent
@@ -29,19 +29,8 @@ to hundreds of GB (large synthon spaces).
 
 ## Fill it without network access (air-gapped)
 
-Copy the folders from a CHEESE offline bundle (`docs/v2-offline.md`) onto the
-volume and set `releaseSync.enabled: false`:
-
-```bash
-# from the bundle directory, after its trust check (docs/v2-offline.md §2)
-#   payload/releases/<db>/<rel>/   -> <volume>/releases/<db>/<rel>/
-#   payload/models/                -> <volume>/models/<sha256 of payload/models/manifest.json>/
-sha256sum payload/models/manifest.json
-```
-
-The platform pod's `wait-for-data` init container waits until every manifest the
-release names is present and matches its sha256, and fails with the path and
-both hashes if one does not. `kubectl -n cheese logs deploy/cheese-platform -c wait-for-data`.
+`scripts/import-offline-data` copies the selected folders from the core bundle and verifies
+them on the volume: [airgap.md](airgap.md#4-import-the-data).
 
 ## Fill it from S3 (the default)
 

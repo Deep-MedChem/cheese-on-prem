@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Build the Kubernetes package for a disconnected site (no images, data or secrets).
+#
+#   package-offline release.yaml OUTPUT_DIR     # writes OUTPUT_DIR/cheese-k8s-<version>.tar.gz
+set -euo pipefail
+die() { echo "ERROR: $*" >&2; exit 1; }
+[ $# = 2 ] || die "usage: package-offline release.yaml OUTPUT_DIR"
+k8s="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+version="$(sed -nE "s/^version: *['\"]?([0-9A-Za-z.+-]+)['\"]?$/\1/p" "$1")"
+[ -n "$version" ] || die "$1 has no version"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+name="cheese-k8s-$version" out="$work/cheese-k8s-$version"
+mkdir -p "$out" "$2"
+[ ! -e "$2/$name.tar.gz" ] || die "$2/$name.tar.gz exists"
+cp -R "$k8s/charts/cheese" "$work/chart"
+cp "$1" "$work/chart/release.yaml"
+"${HELM:-helm}" package "$work/chart" --version "$version" --app-version "$version" --destination "$out" >/dev/null
+cp "$1" "$out/release.yaml"
+cp "$k8s/charts/cheese/values-offline.yaml" "$k8s/manifests/offline/"*.yaml "$out/"
+cp "$k8s/scripts/"{site-install,import-offline-data,transfer-images,verify-site,support-bundle} "$out/"
+cp "$k8s/docs/"{quick-airgap,airgap,support}.md "$out/"
+# The packaged chart must render for the example site before it ships.
+"${HELM:-helm}" template cheese "$out/cheese-$version.tgz" -n cheese --kube-version 1.28.0 \
+  -f "$out/values-offline.yaml" -f "$out/site.example.yaml" >/dev/null
+(cd "$out" && sha256sum -- * >"$work/sums" && mv "$work/sums" SHA256SUMS)
+tar -C "$work" -czf "$2/$name.tar.gz" "$name"
+(cd "$2" && sha256sum "$name.tar.gz")

@@ -134,5 +134,37 @@ cp -R "$work/rel" "$work/rel-f"
 sed -i 's#^format: .*#format: onprem-release/2#' "$work/rel-f/release.yaml"
 expect_fail release-format "is not supported by this chart" "$work/rel-f" "${minimal[@]}"
 
+# Offline profile: rendered from the package a site receives. RELEASE_YAML selects another release.
+release="${RELEASE_YAML:-$here/release.yaml}"
+HELM="$HELM" "$here/../scripts/package-offline" "$release" "$work/pkg" >/dev/null
+tar -xzf "$work"/pkg/cheese-k8s-*.tar.gz -C "$work/pkg" --strip-components=1
+if (cd "$work/pkg" && sha256sum -c --quiet SHA256SUMS); then pass "offline package sums"; else bad "offline package sums"; fi
+off_chart="$(ls "$work"/pkg/cheese-[0-9]*.tgz)"
+offline=(-f "$work/pkg/values-offline.yaml" -f "$work/pkg/site.example.yaml")
+digest="sha256:$(printf 'b%.0s' $(seq 64))"
+render offline "$off_chart" "${offline[@]}"
+render offline-identity "$off_chart" "${offline[@]}" --set offline.identityProbe=true --show-only templates/offline-identity.yaml
+render offline-import "$off_chart" "${offline[@]}" --set offline.importMedia=/srv/core --set offline.trustedDigest=$digest \
+  --show-only templates/offline-import.yaml
+for name in offline offline-identity offline-import; do
+  if $KUBECONFORM -strict -summary -kubernetes-version "$KUBE_VERSION" <"$work/$name.yaml" >"$work/kc.out" 2>&1; then
+    pass "kubeconform $name"; else bad "kubeconform $name: $(cat "$work/kc.out")"; fi
+  if grep -E '^ +image:' "$work/$name.yaml" | grep -qvE 'image: "registry\.example\.com/cheese/on-prem/cheese/[a-z-]+@sha256:[0-9a-f]{64}"$'; then
+    bad "site images $name"; else pass "site images $name"; fi
+done
+if grep -qE 'kind: (Job|Ingress|PersistentVolume)' "$work/offline.yaml"; then bad "offline has no job, ingress or PV"; else pass "offline has no job, ingress or PV"; fi
+if grep -q 'path: /etc/machine-id' "$work/offline.yaml" && grep -q 'egress: \[\]' "$work/offline.yaml"; then pass "offline identity and egress"; else bad "offline identity and egress"; fi
+# The importer reads the real render: it must get past the pins to the (absent) media.
+mkdir "$work/vol"
+out="$(python3 -I "$here/../scripts/import-offline-data" --rendered "$work/offline.yaml" --media "$work/none" --data "$work/vol" --trusted-digest $digest 2>&1 || true)"
+if grep -q "none/SHA256SUMS" <<<"$out"; then pass "importer reads the render"; else bad "importer reads the render: $out"; fi
+expect_fail offline-sync "releaseSync and licensingAgent off" "$off_chart" "${offline[@]}" --set releaseSync.enabled=true
+expect_fail offline-node "licensed kubernetes.io/hostname" "$off_chart" -f "$work/pkg/values-offline.yaml" \
+  --set onprem.registry=r.test --set platform.libraries.mcule-aa-in-stock.enabled=true
+expect_fail offline-registry "site mirror" "$off_chart" "${offline[@]}" --set onprem.registry=
+expect_fail offline-image-digest "release digests" "$off_chart" "${offline[@]}" --set platform.image.digest=$digest
+expect_fail offline-dev-chart "packaged release.yaml" "$work/dev" "${offline[@]}"
+expect_fail offline-digest "trustedDigest" "$off_chart" "${offline[@]}" --set offline.importMedia=/srv/core
+
 if [ "$failed" != 0 ]; then echo "chart checks FAILED" >&2; exit 1; fi
 echo "all chart checks passed"
