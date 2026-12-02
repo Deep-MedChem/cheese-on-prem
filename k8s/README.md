@@ -4,9 +4,24 @@ One Helm chart, `charts/cheese`, runs the CHEESE search platform in your
 cluster: the search API, the search UI, the licence agent and a job that fetches
 the search libraries onto your storage.
 
-For an air-gapped site or private Artifactory mirror, follow the [disconnected installation guide](docs/airgap.md). [`site-install`](docs/quick-airgap.md) runs its cluster steps in one or two commands. That profile uses two containers, a preloaded volume and a licence file bound to the cluster. The connected profile below uses the licensing agent and S3.
+## Contents
 
-## What runs, and what leaves the cluster <kbd>👤 start here</kbd>
+| You want to | Read |
+|---|---|
+| Know what runs and what leaves the cluster | [What runs](#what-runs-and-what-leaves-the-cluster) below; pods, volumes and policies: [docs/architecture.md](docs/architecture.md) |
+| Size the nodes and the volume | [docs/v2-system-requirements.md](../docs/v2-system-requirements.md) |
+| Install on a cluster with outbound HTTPS | [Connected install](#connected-install) below; the short sequence: [docs/partner-deployment.md](docs/partner-deployment.md) |
+| Install on an air-gapped cluster | [docs/airgap.md](docs/airgap.md); the same steps scripted: [docs/quick-airgap.md](docs/quick-airgap.md) |
+| Choose and install the licence | [docs/licensing-agent.md](docs/licensing-agent.md) |
+| Keep image pulls working, or mirror the images | [docs/image-pulls.md](docs/image-pulls.md) |
+| Understand the data volume | [docs/pvc-data-runbook.md](docs/pvc-data-runbook.md) |
+| Move from a test cluster to production | [docs/production-checklist.md](docs/production-checklist.md) |
+| Upgrade, roll back, rotate the AWS key | [Upgrade and rollback](#upgrade-and-rollback), [Rotate the AWS key](#rotate-the-aws-key) below |
+| Look up a setting or an error | [Configuration notes](#configuration-notes), [Troubleshooting](#troubleshooting) below |
+| Send diagnostics to DeepMedChem | [docs/support.md](docs/support.md) |
+| Upgrade from chart 0.x | [Upgrading from chart 0.x](#upgrading-from-chart-0x) below |
+
+## What runs, and what leaves the cluster
 
 | Pod | Image | Talks to |
 |---|---|---|
@@ -35,7 +50,11 @@ the full library set; schedule it on a node with ≥ 48 GiB RAM, because a node'
 allocatable memory is less than its RAM. Sizing:
 [docs/v2-system-requirements.md](../docs/v2-system-requirements.md).
 
-## Install
+## Connected install
+
+Nodes pull the images from DeepMedChem's registry, the libraries come from S3, and
+the licence agent renews the licence over HTTPS. Without outbound HTTPS, follow
+[docs/airgap.md](docs/airgap.md) instead.
 
 ### 0. Check the cluster
 
@@ -49,7 +68,7 @@ kubectl auth can-i create role -n kube-system     # "no": set licensingAgent.rba
 - One node with **allocatable** memory ≥ your libraries' peak (32Gi for the full set).
 - Your network plugin enforces NetworkPolicy (Calico, Cilium, EKS VPC CNI with
   network policy on); otherwise the API's no-egress rule is not enforced. Test it
-  after the install ([Verify](#verify)).
+  after the install ([5. Verify](#5-verify)).
 - Nodes reach `us-east-1` (ECR, S3, STS), `public.ecr.aws` and the licensing
   server over HTTPS, unless you mirror ([air-gapped](#air-gapped-clusters)).
 
@@ -193,7 +212,7 @@ kubectl -n cheese logs -f deploy/dmch-licensing-agent -c agent     # "license fi
 
 The startup probe allows 2 h. **Do not restart a warming pod**: it starts over.
 
-## Verify
+### 5. Verify
 
 ```bash
 kubectl -n cheese get pods                                        # all Ready; sync Job Completed
