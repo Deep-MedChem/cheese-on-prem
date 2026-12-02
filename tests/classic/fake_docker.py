@@ -7,7 +7,9 @@ Installed on PATH as `docker`. Images and containers live in $FAKE_DOCKER_STATE
 CHEESE_REGISTRY / CHEESE_IMAGE_TAG / CHEESE_CUSTOMER in the environment.
 FAKE_DOCKER_COMPOSE_FAILS makes that command fail; FAKE_DOCKER_RMI_FAILS names
 one reference `docker rmi` refuses; FAKE_DOCKER_DAEMON_DOWN fails every command
-that needs the daemon (`docker compose config` does not).
+that needs the daemon (`docker compose config` does not); FAKE_DOCKER_RM_FAILS
+makes `docker rm` refuse; FAKE_DOCKER_DOWN_AFTER=N lets N daemon commands
+through and fails the rest, as when the daemon stops part-way.
 """
 
 import json
@@ -35,6 +37,12 @@ def main(args):
         print(f"{reg}/on-prem/ketcher/{cust}:latest")
         print("nginx:alpine")
         return 0
+    if os.environ.get("FAKE_DOCKER_DOWN_AFTER"):
+        calls = STATE.with_suffix(".calls")
+        seen = int(calls.read_text()) if calls.exists() else 0
+        calls.write_text(str(seen + 1))
+        if seen >= int(os.environ["FAKE_DOCKER_DOWN_AFTER"]):
+            os.environ["FAKE_DOCKER_DAEMON_DOWN"] = "1"
     if os.environ.get("FAKE_DOCKER_DAEMON_DOWN"):
         print("Cannot connect to the Docker daemon at unix:///var/run/docker.sock.", file=sys.stderr)
         return 1
@@ -55,6 +63,9 @@ def main(args):
         for ref in state["images"]:
             print(ref)
         return 0
+    if args[:2] == ["rm", "-f"] and os.environ.get("FAKE_DOCKER_RM_FAILS"):
+        print("Error response from daemon: cannot remove container: permission denied", file=sys.stderr)
+        return 1
     if args[:2] == ["rm", "-f"]:
         state["containers"] = [c for c in state["containers"] if c["id"] not in args[2:]]
     elif args[:1] == ["rmi"]:

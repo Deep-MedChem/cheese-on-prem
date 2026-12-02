@@ -92,7 +92,14 @@ elif ! compose_images=$(compose_refs); then
 fi
 image_refs=""
 for ref in $(printf '%s\n%s\n%s\n' "$container_images" "${compose_images:-}" "$(package_refs)" | classic_refs); do
-    docker image inspect "$ref" >/dev/null 2>&1 && image_refs="$image_refs $ref"
+    if docker image inspect "$ref" >/dev/null 2>&1; then
+        image_refs="$image_refs $ref"
+    elif ! docker ps -q >/dev/null 2>&1; then
+        # inspect fails the same way for an image that is not here and for a
+        # daemon that stopped answering after the first check.
+        [[ -n "$resolve_error" ]] || resolve_error="Docker stopped answering ('docker ps' failed)"
+        break
+    fi
 done
 
 if [[ -n "$resolve_error" ]]; then
@@ -133,14 +140,27 @@ if [[ "$remove_images" == "y" || "$remove_images" == "Y" ]]; then
         # `docker rmi` refuses to delete an image that is still in use.
         # Only this compose project (default `cheese`): another deployment on the
         # host may run the same image, and its containers are not ours.
-        containers=$(docker ps -aq --filter "ancestor=$ref" \
-            --filter "label=com.docker.compose.project=$PROJECT")
+        own="--filter label=com.docker.compose.project=$PROJECT"
+        if ! containers=$(docker ps -aq --filter "ancestor=$ref" $own); then
+            echo "Error: Docker did not list the containers of image $ref." >&2
+            failed=$((failed + 1)); continue
+        fi
         if [[ -n "$containers" ]]; then
             echo "Removing containers using image $ref: $containers"
             docker rm -f $containers
         fi
 
-        if [[ -n "$(docker ps -aq --filter "ancestor=$ref")" ]]; then
+        # Asked again instead of trusting `docker rm`: one of OUR containers still
+        # there is a failure, a container of another project is a reason to keep.
+        if ! own_left=$(docker ps -aq --filter "ancestor=$ref" $own) || ! all_left=$(docker ps -aq --filter "ancestor=$ref"); then
+            echo "Error: Docker did not list the containers of image $ref." >&2
+            failed=$((failed + 1)); continue
+        fi
+        if [[ -n "$own_left" ]]; then
+            echo "Error: could not remove this installation's container(s) of image $ref: $own_left" >&2
+            failed=$((failed + 1)); continue
+        fi
+        if [[ -n "$all_left" ]]; then
             echo "Kept image $ref: a container outside this installation uses it."
             continue
         fi

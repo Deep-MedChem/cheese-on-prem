@@ -167,10 +167,42 @@ class UninstallTest(unittest.TestCase):
 
     def test_cheese_uninstall_reports_a_failure(self):
         for env in ({"REPO_FOLDER": str(self.tmp / "gone")}, {"FAKE_DOCKER_DAEMON_DOWN": "1"},
-                    {"FAKE_DOCKER_RMI_FAILS": OWN[2]}):
+                    {"FAKE_DOCKER_RMI_FAILS": OWN[2]}, {"FAKE_DOCKER_DOWN_AFTER": "1"}):
             with self.subTest(env=env):
                 _, result = self.run_uninstall(OWN, [], returncode=1, via_cli=True, **env)
                 self.assert_nothing_else_removed(result)
+
+    def test_docker_stopping_at_any_point_never_passes_for_a_clean_uninstall(self):
+        own = [{"id": "own1", "image": OWN[0], "project": "cheese"}]
+        outcomes = set()
+        for calls in range(0, 40):
+            with self.subTest(daemon_commands_before_it_stops=calls):
+                (self.home / ".config" / "cheese").mkdir(parents=True, exist_ok=True)
+                (self.home / ".local" / "bin" / "cheese").mkdir(parents=True, exist_ok=True)
+                self.state.with_suffix(".calls").unlink(missing_ok=True)
+                self.state.write_text(json.dumps({"images": OWN, "containers": own}))
+                full = {"PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "HOME": str(self.home),
+                        "FAKE_DOCKER_STATE": str(self.state), "REPO_FOLDER": str(REPO), "CHEESE_IMAGE_TAG": "develop",
+                        "CHEESE_CUSTOMER": "acme", "CHEESE_PACKAGE": "cheese-database", "FAKE_DOCKER_DOWN_AFTER": str(calls)}
+                result = subprocess.run(["bash", str(REPO / "scripts" / "uninstall-cheese")], input="y\ny\ny\n",
+                                        env=full, capture_output=True, text=True)
+                state = json.loads(self.state.read_text())
+                outcomes.add(result.returncode)
+                if result.returncode == 0:
+                    self.assertEqual((state["images"], state["containers"]), ([], []), result.stdout)
+                else:
+                    self.assertEqual(result.returncode, 1)
+                    self.assert_nothing_else_removed(result)
+        self.assertEqual(outcomes, {0, 1})
+
+    def test_an_own_container_docker_will_not_remove_is_a_failure(self):
+        own = [{"id": "own1", "image": OWN[0], "project": "cheese"}]
+        state, result = self.run_uninstall(OWN, own, returncode=1, via_cli=True, FAKE_DOCKER_RM_FAILS="1")
+        self.assertEqual([c["id"] for c in state["containers"]], ["own1"])
+        self.assertIn(OWN[0], state["images"])
+        self.assertIn("could not remove this installation's container(s)", result.stderr)
+        self.assertNotIn("outside this installation", result.stdout)
+        self.assert_nothing_else_removed(result)
 
     def test_cheese_uninstall_succeeds(self):
         state, result = self.run_uninstall(OWN + OTHER_CLASSIC, [], via_cli=True)
