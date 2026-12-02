@@ -1,9 +1,9 @@
-# Licensing on Kubernetes <kbd>☸️ k8s</kbd>
+# Licensing on Kubernetes
 
 The CHEESE platform pod refuses to serve without a valid licence. The chart
 supports three kinds:
 
-| | 🌐 **Licence key** (the agent) | ✈️ **Cluster licence file** | 🧪 **One-node licence file** |
+| | [**Licence key**](#licence-key-the-agent) (the agent) | [**Cluster licence file**](#cluster-licence-file) | [**One-node licence file**](#one-node-licence-file) |
 |---|---|---|---|
 | You were given | a `DMCH-…` **key** | a signed licence **file** | a signed licence **file** |
 | Bound to | **the cluster** (its `kube-system` namespace UID) | **the cluster** (its `kube-system` namespace UID) | **one node's** hardware id |
@@ -12,8 +12,13 @@ supports three kinds:
 | Chart setting | `licensingAgent.enabled: true` | `platform.licence.existingSecret` + `platform.licence.clusterBound: true` | `platform.licence.existingSecret` + `platform.nodeSelector` |
 | Fits | any cluster with outbound HTTPS; nodes may come and go | any cluster without internet; nodes may come and go | a first test only: the API stops when that node is drained or replaced |
 
-⚠️ A **`DMCH-PP-…` token is not a licence key.** It is a partner token that
+<details>
+<summary>For partner deployments</summary>
+
+A **`DMCH-PP-…` token is not a licence key.** It is a partner token that
 issues keys via `POST /partner/v1/licenses`. The chart refuses to render with one.
+
+</details>
 
 ## Licence key: the agent
 

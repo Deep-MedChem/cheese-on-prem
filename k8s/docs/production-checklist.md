@@ -18,15 +18,13 @@ move it somewhere real. Work top to bottom.
 
 ## <kbd>2</kbd> Memory and nodes
 
-- [ ] A node with the memory from the release notes for your libraries; set
-      `platform.resources` (request = limit). The default 32Gi (full set)
-      needs a node with ≥ 48 GiB RAM: allocatable is less than RAM
-      ([sizing](../../docs/v2-system-requirements.md)).
+- [ ] Nodes and `platform.resources` (request = limit) sized as in
+      [the requirements](../../docs/v2-system-requirements.md).
 - [ ] `RollingUpdate` (no downtime on upgrades) needs memory for two API pods on
       one node. Otherwise keep `Recreate` and plan upgrades for a quiet hour.
 - [ ] Optional: `platform.cache.type: pvc` shortens restarts (indexes kept).
 
-## <kbd>3</kbd> Image pulls: the 12-hour trap
+## <kbd>3</kbd> Image pulls
 
 - [ ] Keep `cheese-ecr-pull` fresh, or mirror the images into your registry
       (`onprem.registry`): [image-pulls.md](image-pulls.md). EKS too: your node

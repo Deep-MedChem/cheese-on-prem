@@ -43,11 +43,7 @@ the search libraries onto your storage.
   filesystem, all capabilities dropped, `RuntimeDefault` seccomp. Only short init
   containers run as root, to hand a folder on your volume to the service user.
 
-Requirements: Kubernetes ≥ 1.28, Helm 3 or 4, one `ReadWriteOnce` volume (RWX to
-spread pods across nodes), an ingress controller, and memory for the libraries
-you enable (the release notes give the measured peak). The default, 32 GiB, fits
-the full library set; schedule it on a node with ≥ 48 GiB RAM, because a node's
-allocatable memory is less than its RAM. Sizing:
+Requirements (Kubernetes and Helm versions, memory, storage, network):
 [docs/v2-system-requirements.md](../docs/v2-system-requirements.md).
 
 ## Connected install
@@ -59,20 +55,15 @@ the licence agent renews the licence over HTTPS. Without outbound HTTPS, follow
 ### 0. Check the cluster
 
 ```bash
-kubectl version; helm version                     # Kubernetes ≥ 1.28, Helm 3 or 4
+kubectl version; helm version
 kubectl get storageclass; kubectl get ingressclass
 kubectl get nodes -o custom-columns=NAME:.metadata.name,ARCH:.status.nodeInfo.architecture,MEM:.status.allocatable.memory
 kubectl auth can-i create role -n kube-system     # "no": set licensingAgent.rbac.scope: cluster
 ```
 
-- One node with **allocatable** memory ≥ your libraries' peak (32Gi for the full set).
-- Your network plugin enforces NetworkPolicy (Calico, Cilium, EKS VPC CNI with
-  network policy on); otherwise the API's no-egress rule is not enforced. Test it
-  after the install ([5. Verify](#5-verify)).
-- Nodes reach `us-east-1` (ECR, S3, STS), `public.ecr.aws` and the licensing
-  server over HTTPS, unless you mirror ([air-gapped](#air-gapped-clusters)).
-
-Details: [docs/v2-system-requirements.md](../docs/v2-system-requirements.md).
+Compare the output with [docs/v2-system-requirements.md](../docs/v2-system-requirements.md): versions, **allocatable**
+memory, a network plugin that enforces NetworkPolicy (test it after the install,
+[5. Verify](#5-verify)), and outbound HTTPS from the nodes.
 
 ### 1. Credentials
 
@@ -107,7 +98,7 @@ The key alone cannot call ECR or S3: always use the role profile.
 | Secret | Holds | Read by |
 |---|---|---|
 | `cheese-aws-credentials` | the raw AWS key | release sync Job (and the [pull refresher](docs/image-pulls.md#option-3-the-example-cronjob), if you use it) |
-| `cheese-ecr-pull` | an ECR token from the **assumed role**; expires after 12 h | every image pull: keep it fresh, [docs/image-pulls.md](docs/image-pulls.md) |
+| `cheese-ecr-pull` | an ECR token from the **assumed role** | every image pull: keep it fresh, [docs/image-pulls.md](docs/image-pulls.md) |
 | `dmch-license-key` | the `DMCH-…` licence key, never a `DMCH-PP-…` partner token | licence agent |
 
 Secrets are read with `read -rs`: never on screen or in shell history.
@@ -149,7 +140,7 @@ platform:
   libraries:                             # database_ids from the release notes
     mcule-aa-in-stock: { enabled: true }
     vast-2026-h2: { enabled: true }
-  resources:                             # release notes' peak + 4 GiB; request = limit; 32Gi = full set (node ≥ 48 GiB)
+  resources:                             # request = limit; size: docs/v2-system-requirements.md
     requests: { cpu: "4", memory: 32Gi }
     limits:   { memory: 32Gi }
 releaseSync:
@@ -303,15 +294,10 @@ Without the CronJob, recreate `cheese-ecr-pull` as in [The three Secrets](#the-t
 | Network | `networkPolicy.ingressFrom` = your ingress controller (default: namespace `ingress-nginx`; ALB in IP mode: an `ipBlock` with the VPC CIDR). `networkPolicy.enabled: false` to manage policies yourself |
 | API for the Python SDK | `platform.ingress` (off). The API is keyless: publish it only behind your own authentication (ALB OIDC, nginx `auth-url`, IP allow-list) |
 | SSO for the UI | your ingress controller's authentication annotations on `platformUi.ingress.annotations` |
-| Memory | `platform.resources`: memory request must equal the limit (the render enforces it), so the API is the last pod evicted. Default 32Gi (full set, node ≥ 48 GiB) |
+| Memory | `platform.resources`: memory request must equal the limit (the render enforces it), so the API is the last pod evicted. Size: [docs/v2-system-requirements.md](../docs/v2-system-requirements.md) |
 | Warm cache | `platform.cache.type: pvc` keeps the model snapshot and indexes across restarts; requires `strategy: Recreate` |
 | Replicas | `platform.replicas` (default 1). Each replica needs `platform.resources`. Across nodes: a licence that does not pin a node (licence key or cluster licence file), and the data claim (and the state claim, with the agent) readable on each node: `ReadWriteMany` or `ReadOnlyMany` |
 | Pod Security | Everything fits `baseline`. `restricted` fits except the root init containers that hand a folder to the service user (release sync, licence agent, cache PVC). Disable them (`releaseSync.prepareDataDir`, `licensingAgent.prepareDataDir.enabled`) if you prepare the folders yourself. A one-node licence file mounts the node's `/etc/machine-id`, which needs `privileged`; the other licences mount nothing from the host |
-
-## Air-gapped clusters
-
-Follow [docs/airgap.md](docs/airgap.md): images by digest into your registry, libraries from
-the core bundle onto your volume, a licence file bound to the cluster.
 
 ## Troubleshooting
 
