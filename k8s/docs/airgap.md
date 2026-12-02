@@ -201,7 +201,7 @@ volume must be readable on all of those nodes (`ReadWriteMany` or `ReadOnlyMany`
 helm install "${CHART[@]}" --wait --timeout 2h
 kubectl -n cheese rollout status deploy/cheese-platform --timeout=2h
 kubectl -n cheese exec deploy/cheese-platform -c platform -- \
-  python -c "import entrypoint; entrypoint.main()" verify-license   # ✅ Valid license (offline license file, … / offline cluster license (v1a), …); fails otherwise
+  python -c "import entrypoint; entrypoint.main()" verify-license   # ✅ Valid license (offline license file, … / offline cluster license (v1ag), …); fails otherwise
 kubectl -n cheese port-forward svc/cheese-platform-ui 3000:3000 &   # http://127.0.0.1:3000
 ./verify-site http://127.0.0.1:3000 mcule-aa-in-stock=2026-08-01.2 vast-2026-h2=2026-h2.3   # your libraries
 # Expect a timeout or refusal; use a test endpoint known to be reachable from an unrestricted control pod.

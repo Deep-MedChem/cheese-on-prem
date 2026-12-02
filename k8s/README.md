@@ -279,15 +279,15 @@ Without the CronJob, recreate `cheese-ecr-pull` as in [The three Secrets](#the-t
 |---|---|
 | Storage | `data.existingClaim` (yours) or `deployment.storage` (chart-provisioned, kept on `helm uninstall`). `data.stateClaim` puts the licence state on a separate claim. Layout and air-gapped seeding: [docs/pvc-data-runbook.md](docs/pvc-data-runbook.md) |
 | Library source | `releaseSync.bucket` (required, from DeepMedChem), `.region`; the Job reads `releases/<db>/<release>/` and `models/<id>/<release>/` in place from the bucket root (`.prefix` if a mirror nests them). `.endpointUrl` for an S3-compatible mirror (then `.roleArn: ""` and the mirror's key in the Secret). `releaseSync.enabled: false` if you fill the volume yourself |
-| Licence | v1 agent, a v0 file (one node) or a v1a file (the cluster, `platform.licence.clusterBound`): [docs/licensing-agent.md](docs/licensing-agent.md) |
+| Licence | v1 agent, a v0 file (one node) or a v1ag file (the cluster, `platform.licence.clusterBound`): [docs/licensing-agent.md](docs/licensing-agent.md) |
 | Images | `onprem.registry` (a mirror), `onprem.pullSecret`: [docs/image-pulls.md](docs/image-pulls.md); per component `image.digest` (support override). `image.tag` only for an unreleased chart |
 | Network | `networkPolicy.ingressFrom` = your ingress controller (default: namespace `ingress-nginx`; ALB in IP mode: an `ipBlock` with the VPC CIDR). `networkPolicy.enabled: false` to manage policies yourself |
 | API for the Python SDK | `platform.ingress` (off). The API is keyless: publish it only behind your own authentication (ALB OIDC, nginx `auth-url`, IP allow-list) |
 | SSO for the UI | your ingress controller's authentication annotations on `platformUi.ingress.annotations` |
 | Memory | `platform.resources`: memory request must equal the limit (the render enforces it), so the API is the last pod evicted. Default 32Gi (full set, node ≥ 48 GiB) |
 | Warm cache | `platform.cache.type: pvc` keeps the model snapshot and indexes across restarts; requires `strategy: Recreate` |
-| Replicas | `platform.replicas` (default 1). Each replica needs `platform.resources`. Across nodes: a licence that does not pin a node (v1 agent or v1a), and the data claim (and the state claim, with the agent) readable on each node: `ReadWriteMany` or `ReadOnlyMany` |
-| Pod Security | Everything fits `baseline`. `restricted` fits except the root init containers that hand a folder to the service user (release sync, licence agent, cache PVC). Disable them (`releaseSync.prepareDataDir`, `licensingAgent.prepareDataDir.enabled`) if you prepare the folders yourself. With a v0 file, `values-offline.yaml` mounts the node's `/etc/machine-id`, which needs `privileged`; a v1a file mounts nothing from the host |
+| Replicas | `platform.replicas` (default 1). Each replica needs `platform.resources`. Across nodes: a licence that does not pin a node (v1 agent or v1ag), and the data claim (and the state claim, with the agent) readable on each node: `ReadWriteMany` or `ReadOnlyMany` |
+| Pod Security | Everything fits `baseline`. `restricted` fits except the root init containers that hand a folder to the service user (release sync, licence agent, cache PVC). Disable them (`releaseSync.prepareDataDir`, `licensingAgent.prepareDataDir.enabled`) if you prepare the folders yourself. With a v0 file, `values-offline.yaml` mounts the node's `/etc/machine-id`, which needs `privileged`; a v1ag file mounts nothing from the host |
 
 ## Air-gapped clusters
 

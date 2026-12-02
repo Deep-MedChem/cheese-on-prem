@@ -61,7 +61,7 @@ render released-options "$work/rel" "${minimal[@]}" \
   --set platform.strategy=Recreate --set releaseSync.roleArn= --set releaseSync.endpointUrl=https://s3.mirror.test
 render quickstart "$work/dev" -f "$chart_src/values-quickstart.yaml"
 render released-prefix "$work/rel" "${minimal[@]}" --set releaseSync.prefix=/mirror/v2/
-# Cluster licence (v1a): own service account, read of kube-system only, egress to the API only.
+# Cluster licence (v1ag): own service account, read of kube-system only, egress to the API only.
 api_egress=(--set 'networkPolicy.apiServer.egressTo[0].ipBlock.cidr=10.96.0.1/32'
   --set 'networkPolicy.apiServer.egressTo[1].ipBlock.cidr=172.18.0.2/32')
 cluster=(--set licensingAgent.enabled=false --set platform.licence.existingSecret=cheese-licence
