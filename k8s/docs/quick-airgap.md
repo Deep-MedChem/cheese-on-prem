@@ -5,21 +5,24 @@ It needs kubectl, Helm and Python 3.9+ and reads every site fact from `site.yaml
 
 **Before you start** (airgap.md, steps 1-3): kit and images verified and imported; a namespace
 with `default-deny-egress.yaml`, the data PVC and the registry pull Secret; `site.yaml` copied from
-`site.example.yaml` and edited. With a machine licence the namespace must admit `hostPath` volumes;
-for a cluster licence, see airgap.md, Cluster licence.
+`site.example.yaml` and edited. With `--media`, the namespace must admit the import Job's `hostPath`
+volume (airgap.md, top).
 
 ```bash
 SITE=(--context "$KUBE_CONTEXT" --namespace cheese)
 
-./site-install identity "${SITE[@]}" > reply.txt        # 1. send reply.txt to DeepMedChem
-                                                        #    cluster licence: add the printed networkPolicy lines to site.yaml
+./site-install identity "${SITE[@]}" > reply.txt        # 1. send reply.txt (the cluster ID) to DeepMedChem;
+                                                        #    add the networkPolicy lines it prints to site.yaml
 
 ./site-install deploy "${SITE[@]}" --license license.json \
   --media /srv/cheese-core --core-digest sha256:<core digest>   # 2. import, install, verify
 ```
 
-`--media` is the extracted core bundle on the licensed node (cluster licence: on `offline.importNode`). If the storage team imported the data
+`--media` is the extracted core bundle in a folder on `offline.importNode`. If the storage team imported the data
 on a host, use `--data-present` instead of `--media` and `--core-digest`.
+
+For a [one-node trial](airgap.md#one-node-trial), set `site.yaml` as described there: `identity` then
+reports the node's identity, and `--media` is on that node.
 
 | Later | Command |
 |---|---|
@@ -29,7 +32,7 @@ on a host, use `--data-present` instead of `--media` and `--core-digest`.
 | Roll back | `helm rollback`, see airgap.md |
 
 Each run applies `site.yaml` as the complete configuration: values set any other way are dropped.
-It checks that a cluster licence names this cluster, and stores the licence only with `--license`, never replaces a different one without
+It checks that the licence is for this cluster, and stores the licence only with `--license`, never replaces a different one without
 `--replace-license`, and deletes nothing. The API is unavailable while its libraries load.
 
 **After an error**, fix the cause and repeat the command. Imported data is verified again, not
