@@ -18,6 +18,7 @@ OWN = [
     f"{ECR}/on-prem/cheese-search-ui/acme:develop",
     f"{ECR}/on-prem/ketcher/acme:latest",
 ]
+PACKAGE_ONLY = f"{ECR}/on-prem/cheese-inference/acme:latest"  # pulled by update-images, not in the compose file
 OTHER_CLASSIC = [
     f"{ECR}/on-prem/cheese/cheese-database:latest",          # a second install on the main channel
     f"{ECR}/on-prem/cheese/cheese-orchestrator:<none>",      # an older pull kept for rollback
@@ -43,14 +44,20 @@ class UninstallTest(unittest.TestCase):
         (self.home / ".config" / "cheese").mkdir(parents=True)
         (self.home / ".local" / "bin" / "cheese").mkdir(parents=True)
 
-    def run_uninstall(self, images, containers, answers="y\ny\ny\n", returncode=0, **env):
+    def run_uninstall(self, images, containers, answers="y\ny\ny\n", returncode=0, via_cli=False, **env):
         self.state.write_text(json.dumps({"images": images, "containers": containers}))
         full = {
             "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "HOME": str(self.home),
             "FAKE_DOCKER_STATE": str(self.state), "REPO_FOLDER": str(REPO),
-            "CHEESE_IMAGE_TAG": "develop", "CHEESE_CUSTOMER": "acme", **env,
+            "CHEESE_IMAGE_TAG": "develop", "CHEESE_CUSTOMER": "acme",
+            "CHEESE_PACKAGE": "cheese-search-ui,cheese-database, cheese-orchestrator,cheese-inference", **env,
         }
-        result = subprocess.run(["bash", str(REPO / "scripts" / "uninstall-cheese")], input=answers,
+        command = ["bash", str(REPO / "scripts" / "uninstall-cheese")]
+        if via_cli:  # `cheese uninstall`, as a customer runs it
+            (self.home / ".config" / "cheese" / "cheese-env.sh").touch()
+            full["PATH"] = f"{self.tmp / 'bin'}:{REPO / 'scripts'}:{os.environ['PATH']}"
+            command = ["bash", str(REPO / "scripts" / "cheese"), "uninstall"]
+        result = subprocess.run(command, input=answers,
                                 env=full, capture_output=True, text=True)
         self.assertEqual(result.returncode, returncode, result.stderr)
         return json.loads(self.state.read_text()), result
@@ -96,6 +103,11 @@ class UninstallTest(unittest.TestCase):
         self.assertEqual([c["id"] for c in state["containers"]], ["a"])
         self.assertEqual(state["images"], [OWN[0]])
 
+    def test_an_image_that_only_update_images_pulls_is_removed(self):
+        state, result = self.run_uninstall(OWN + [PACKAGE_ONLY] + OTHER_CLASSIC, [])
+        self.assertEqual(state["images"], OTHER_CLASSIC)
+        self.assertIn("Removed 5 CHEESE Classic image(s)", result.stdout)
+
     def assert_nothing_else_removed(self, result):
         self.assertTrue((self.home / ".config" / "cheese").exists())
         self.assertTrue((self.home / ".local" / "bin" / "cheese").exists())
@@ -130,10 +142,40 @@ class UninstallTest(unittest.TestCase):
     def test_the_images_are_listed_before_the_questions(self):
         _, result = self.run_uninstall(OWN + OTHER_CLASSIC, [], answers="n\nn\nn\n")
         listed = result.stdout.split("Another CHEESE Classic installation")[0]
+        self.assertIn("kept unless you answer y", result.stdout)
         for ref in OWN:
             self.assertIn(ref, listed)
         for ref in OTHER_CLASSIC:
             self.assertNotIn(ref, listed)
+
+    def test_pressing_enter_keeps_the_images(self):
+        state, _ = self.run_uninstall(OWN, [], answers="y\n\ny\n")
+        self.assertEqual(state["images"], OWN)
+
+    def test_an_image_from_a_configured_mirror_is_removed(self):
+        mirror = "registry.example.internal:5000"
+        mirrored = [ref.replace(ECR, mirror) for ref in OWN]
+        state, result = self.run_uninstall(mirrored + NOT_CLASSIC, [], CHEESE_REGISTRY=mirror)
+        self.assertEqual(state["images"], NOT_CLASSIC)
+        self.assertIn("Removed 4 CHEESE Classic image(s)", result.stdout)
+
+    def test_docker_not_answering_fails_before_anything_is_removed(self):
+        state, result = self.run_uninstall(OWN, [], returncode=1, FAKE_DOCKER_DAEMON_DOWN="1")
+        self.assertEqual(state["images"], OWN)
+        self.assertIn("Docker does not answer", result.stderr)
+        self.assert_nothing_else_removed(result)
+
+    def test_cheese_uninstall_reports_a_failure(self):
+        for env in ({"REPO_FOLDER": str(self.tmp / "gone")}, {"FAKE_DOCKER_DAEMON_DOWN": "1"},
+                    {"FAKE_DOCKER_RMI_FAILS": OWN[2]}):
+            with self.subTest(env=env):
+                _, result = self.run_uninstall(OWN, [], returncode=1, via_cli=True, **env)
+                self.assert_nothing_else_removed(result)
+
+    def test_cheese_uninstall_succeeds(self):
+        state, result = self.run_uninstall(OWN + OTHER_CLASSIC, [], via_cli=True)
+        self.assertEqual(state["images"], OTHER_CLASSIC)
+        self.assertIn("CHEESE has been uninstalled.", result.stdout)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,8 @@ Installed on PATH as `docker`. Images and containers live in $FAKE_DOCKER_STATE
 `docker compose ... config --images` prints the classic stack's images for the
 CHEESE_REGISTRY / CHEESE_IMAGE_TAG / CHEESE_CUSTOMER in the environment.
 FAKE_DOCKER_COMPOSE_FAILS makes that command fail; FAKE_DOCKER_RMI_FAILS names
-one reference `docker rmi` refuses.
+one reference `docker rmi` refuses; FAKE_DOCKER_DAEMON_DOWN fails every command
+that needs the daemon (`docker compose config` does not).
 """
 
 import json
@@ -34,6 +35,9 @@ def main(args):
         print(f"{reg}/on-prem/ketcher/{cust}:latest")
         print("nginx:alpine")
         return 0
+    if os.environ.get("FAKE_DOCKER_DAEMON_DOWN"):
+        print("Cannot connect to the Docker daemon at unix:///var/run/docker.sock.", file=sys.stderr)
+        return 1
     if args[:1] == ["ps"]:
         rows = state["containers"]
         for f in filters(args):

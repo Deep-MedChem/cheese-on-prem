@@ -284,7 +284,9 @@ while [[ $# -gt 0 ]]; do
     uninstall)
       shift 1
       uninstall-cheese "$@"
-      exit 0
+      # Not `exit 0`: a failed uninstall keeps the configuration and scripts for
+      # a second try, and the caller has to see that it failed.
+      exit $?
       ;;
     -h|--help)
       show_help
