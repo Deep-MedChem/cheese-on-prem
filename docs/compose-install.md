@@ -20,7 +20,10 @@ deploying onto an existing Kubernetes cluster, this is the one you want.
 
 - A physical or virtual machine with Ubuntu 24.
 - git
-- Docker; the unix user must be a member of the `docker` group (check by running `docker ps`).
+- Docker, usable by the unix user that installs CHEESE: `docker ps` must work
+  without `sudo`. The usual way is membership of the `docker` group, which gives
+  that user root-level access to the host; the installer offers it and does
+  nothing unless you say yes. Log out and back in afterwards.
 - The **AWS CLI v2** (`aws --version`). CHEESE uses it to authenticate to the
   image registry and to download the indexed databases. Install it with
   `bash install/install-aws-cli.sh` if you don't have it — use AWS's own

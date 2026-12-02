@@ -1,0 +1,33 @@
+#!/bin/bash
+# Sourced by install-cheese.sh and update-scripts.
+#
+# These replace `chmod -R 777`, which on every install and update made the
+# stored AWS key and the installed CLI readable and writable by every user of
+# the host. Both functions only take permissions away: a file that is stricter
+# than the default (a 0600 secret, a 0640 TLS key) keeps its mode.
+
+# set_config_permissions DIR — ~/.config/cheese: nothing in it is writable by
+# group or others, and the AWS key is readable by its owner only. The key is
+# closed at the default path and at the one `cheese aws-auth --file` recorded as
+# CHEESE_AWS_CREDENTIALS_FILE, so a key an earlier update opened up is repaired.
+set_config_permissions() {
+  local dir="$1" key
+  [ -d "$dir" ] || return 0
+  chmod u+rwx,go-w "$dir"
+  find "$dir" -mindepth 1 -exec chmod go-w {} +
+  key="${CHEESE_AWS_CREDENTIALS_FILE:-}"
+  if [ -z "$key" ] && [ -f "$dir/cheese-env-file.conf" ]; then
+    key=$(sed -n 's/^CHEESE_AWS_CREDENTIALS_FILE=//p' "$dir/cheese-env-file.conf" | tail -n 1)
+  fi
+  for key in "$dir/aws-credentials.conf" "$key"; do
+    [ -n "$key" ] && [ -f "$key" ] && chmod 600 "$key"
+  done
+  return 0
+}
+
+# set_scripts_permissions DIR — the installed CLI: only its owner may replace
+# the scripts that owner runs.
+set_scripts_permissions() {
+  [ -d "$1" ] || return 0
+  chmod -R u+rwX,go-w "$1"
+}

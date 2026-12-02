@@ -54,7 +54,9 @@ end=$((SECONDS+120))
 while [ $SECONDS -lt $end ]; do
   status=$(docker inspect -f '{{.State.Health.Status}}' cheese-api 2>/dev/null || echo "missing")
   if [ "$status" = "healthy" ]; then
-    echo "CHEESE API is available at http://${IP:-localhost}:${API_HOST_PORT:-8001}"
+    url=$(published_url cheese-api "${API_INTERNAL_PORT:-8001}")
+    echo "CHEESE API is available at $url"
+    local_only_note "$url"
     exit 0
   fi
   printf "."
