@@ -15,6 +15,33 @@
 {{- fail "licensingAgent.image.source is gone: set licensingAgent.image.{registry,repository,tag} instead" -}}
 {{- end -}}
 {{- $_ := include "cheese.release" . -}}
+{{- if .Values.platform.licence.connectedProtected }}
+{{- $la := .Values.licensingAgent }}
+{{- if or .Values.offline.enabled .Values.platform.licence.clusterBound .Values.platform.licence.existingSecret }}
+{{- fail "connected protected licensing requires the online agent and does not use offline licence settings" }}
+{{- end }}
+{{- if or (not $la.enabled) (not $la.secret.existingSecret) $la.secret.licenseKey $la.usageCountersPath }}
+{{- fail "connected protected licensing requires an existing agent Secret and leaves usage forwarding disabled" }}
+{{- end }}
+{{- if or $la.prepareDataDir.enabled (not .Values.data.stateClaim) (eq .Values.data.stateClaim (include "cheese.dataClaimName" .)) }}
+{{- fail "connected protected licensing requires a separate prepared state claim and disables the root init container" }}
+{{- end }}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $la.image.digest) }}
+{{- fail "connected protected licensing requires an approved licensingAgent.image.digest" }}
+{{- end }}
+{{- if or .Values.releaseSync.enabled (not .Values.networkPolicy.enabled) (not .Values.networkPolicy.licensingAgent.egressTo) }}
+{{- fail "connected protected licensing requires network policies with explicit agent egress and release sync disabled" }}
+{{- end }}
+{{- if not (regexMatch "^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$" $la.serverUrl) }}
+{{- fail "connected protected licensing needs an HTTPS licensing origin on port 443" }}
+{{- end }}
+{{- range concat .Values.networkPolicy.apiServer.egressTo .Values.networkPolicy.licensingAgent.egressTo }}
+{{- $ip := .ipBlock | default dict }}
+{{- if or (ne (len .) 1) (ne (len $ip) 1) (not (regexMatch "(/32|/128)$" ($ip.cidr | default ""))) }}
+{{- fail "connected protected egress must name individual Kubernetes API and licensing IP addresses" }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if .Values.offline.enabled }}
 {{- if not (include "cheese.isRelease" .) }}{{ fail "offline install requires a packaged release.yaml" }}{{ end }}
 {{- if or .Values.releaseSync.enabled .Values.licensingAgent.enabled (not .Values.networkPolicy.enabled) }}{{ fail "offline install requires releaseSync and licensingAgent off and networkPolicy on" }}{{ end }}
