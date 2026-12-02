@@ -82,11 +82,11 @@ platform:
   releasePublicKeyB64: "MCowBQYDK2VwAyEADXA5YNH+a9KBthh5Twaczt3d5EwkmIICSGSbqXE0Agg="
 
   # Licence. One of: licensingAgent.enabled (v1), or an offline file here: v0 (one
-  # node, pin it with nodeSelector) or, with clusterBound, v1a (the whole cluster).
+  # node, pin it with nodeSelector) or, with clusterBound, v1ag (the whole cluster).
   licence:
     existingSecret: ""                     # Secret with the offline licence file
     key: license.json                      # key inside that Secret
-    clusterBound: false                    # v1a: the API reads the kube-system UID (serviceAccount, rbac, networkPolicy.apiServer)
+    clusterBound: false                    # v1ag: the API reads the kube-system UID (serviceAccount, rbac, networkPolicy.apiServer)
 
   # With licence.clusterBound only: the API's identity for that one read.
   serviceAccount:

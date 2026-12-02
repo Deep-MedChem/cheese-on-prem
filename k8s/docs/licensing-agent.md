@@ -3,7 +3,7 @@
 The CHEESE platform pod refuses to serve without a valid licence. The chart
 supports three licence kinds:
 
-| | ✈️ **v0, offline file** | ✈️ **v1a, offline cluster file** | 🌐 **v1, licence key** (the agent) |
+| | ✈️ **v0, offline file** | ✈️ **v1ag, offline cluster file** | 🌐 **v1, licence key** (the agent) |
 |---|---|---|---|
 | You were given | a signed licence **file** | a signed licence **file** | a `DMCH-…` **key** |
 | Bound to | **one machine's** hardware id | **the cluster** (its `kube-system` namespace UID) | **the cluster** (its `kube-system` namespace UID) |
@@ -124,7 +124,7 @@ platform:
 
 On cloud VMs, nodes of one instance type can share an id; pin the node anyway.
 
-## v1a: an offline cluster licence file
+## v1ag: an offline cluster licence file
 
 For a cluster without outbound HTTPS whose API should not be tied to one node.
 The file names the cluster's `kube-system` namespace UID; the platform reads that
@@ -170,8 +170,8 @@ drop its retry backoff while the licence on disk stays valid for ~30 days.
 |---|---|---|
 | platform: `issued for a different machine (fingerprint mismatch)` or `host identity … is missing` with only the agent licence | the image does not accept cluster-bound licences | use an image that does, or a v0 file on a pinned node |
 | agent: `403 … /namespaces/kube-system` | Role/RoleBinding missing, or another ServiceAccount | check `licensingAgent.rbac.create` / `serviceAccount.name`; try `rbac.scope: cluster` |
-| platform: `License in … uses schema 3, which this image does not support` | a v1a file on an image that predates it | update the image |
-| platform: `… is bound to Kubernetes cluster X, but this is Kubernetes cluster Y` | a v1a file for another (or a rebuilt) cluster | send DeepMedChem the UID it prints |
+| platform: `License in … uses schema 3, which this image does not support` | a v1ag file on an image that predates it | update the image |
+| platform: `… is bound to Kubernetes cluster X, but this is Kubernetes cluster Y` | a v1ag file for another (or a rebuilt) cluster | send DeepMedChem the UID it prints |
 | platform: `… has no service account token` | `platform.licence.clusterBound` is off | set it; the chart then mounts a token |
 | platform: `… may not read the kube-system namespace (403 Forbidden)` | the platform Role is missing | check `platform.rbac.create`; try `platform.rbac.scope: cluster` |
 | platform: `… Kubernetes API at … could not be reached` / `was refused` | a NetworkPolicy blocks it | list the API server addresses in `networkPolicy.apiServer.egressTo` |
