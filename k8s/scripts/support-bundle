@@ -18,9 +18,27 @@ ROUTES = {"/api/v2/" + name for name in (
 REASONS = {"OOMKilled", "Error", "Completed", "CrashLoopBackOff", "ImagePullBackOff",
            "ErrImagePull", "ContainerCreating", "CreateContainerConfigError",
            "PodInitializing", "RunContainerError"}
-FIELDS = re.compile(r"(?:^|\s)(path|status|duration_ms)=([^\s]+)")
+FAILURES = {"catalogue_warm_failed", "memory_release_failed", "auto_search_stream_failed"}
+# Consume whole structlog console fields, including its Python-style quoted strings.
+FIELD = re.compile(r"""(\w+)=("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s'"]\S*)(?:\s+|$)""")
 LOG = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)? \[(\w+)\s*\]\s+(\w+)\s*(.*)$")
 LIMIT = 20000
+
+
+def request_fields(details):
+    fields = {}
+    offset = 0
+    while offset < len(details):
+        field = FIELD.match(details, offset)
+        if not field:
+            return {}
+        name, value = field.groups()
+        if name in {"path", "status"}:
+            if name in fields:
+                return {}
+            fields[name] = value
+        offset = field.end()
+    return fields
 
 
 def summarize(lines):
@@ -32,14 +50,18 @@ def summarize(lines):
         level, event, details = match.groups()
         if event != "request_complete":
             if level in {"warning", "error", "critical", "exception"}:
-                known = {"catalogue_warm_failed", "memory_release_failed", "auto_search_stream_failed"}
-                failures[event if event in known else "other_" + level] += 1
+                failures[event if event in FAILURES else "other_" + level] += 1
             continue
-        fields = dict(FIELDS.findall(details))
-        route = fields.get("path", "").split("?", 1)[0]
+        fields = request_fields(details)
+        if not {"path", "status"} <= fields.keys():
+            continue
+        path = fields["path"]
+        if path.startswith(("'", '"')):
+            path = path[1:-1]
+        route = path.split("?", 1)[0]
         if route in {"/health/ready", "/health/live"}:
             continue
-        status = fields.get("status", "")
+        status = fields["status"]
         if re.fullmatch(r"[1-5][0-9]{2}", status):
             requests[(route if route in ROUTES else "other", int(status))] += 1
     return requests, failures
@@ -65,13 +87,17 @@ def report(args):
         detail = state.get("waiting") or state.get("terminated") or {}
         reason = detail.get("reason")
         last = status.get("lastState", {}).get("terminated", {}).get("reason")
-        states.append(dict(component=component, ready=status.get("ready", False),
-                           restarts=status.get("restartCount", 0), image_digest=digest[1] if digest else None,
+        restarts = status.get("restartCount", 0)
+        if type(restarts) is not int or restarts < 0:
+            restarts = 0
+        states.append(dict(component=component, ready=status.get("ready") is True,
+                           restarts=restarts, image_digest=digest[1] if digest else None,
                            state=next((k for k in ("running", "waiting", "terminated") if k in state), "unknown"),
-                           reason=reason if reason in REASONS else None, previous_reason=last if last in REASONS else None))
+                           reason=reason if isinstance(reason, str) and reason in REASONS else None,
+                           previous_reason=last if isinstance(last, str) and last in REASONS else None))
         if component != "platform":
             continue
-        for previous in ([False, True] if status.get("restartCount") else [False]):
+        for previous in ([False, True] if restarts else [False]):
             cmd = command + ["logs", pod["metadata"]["name"], "-c", container,
                              "--since=" + args.since, "--tail=" + str(LIMIT)]
             if previous:
