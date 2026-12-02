@@ -43,7 +43,7 @@ class UninstallTest(unittest.TestCase):
         (self.home / ".config" / "cheese").mkdir(parents=True)
         (self.home / ".local" / "bin" / "cheese").mkdir(parents=True)
 
-    def run_uninstall(self, images, containers, answers="y\ny\ny\n", **env):
+    def run_uninstall(self, images, containers, answers="y\ny\ny\n", returncode=0, **env):
         self.state.write_text(json.dumps({"images": images, "containers": containers}))
         full = {
             "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "HOME": str(self.home),
@@ -52,7 +52,7 @@ class UninstallTest(unittest.TestCase):
         }
         result = subprocess.run(["bash", str(REPO / "scripts" / "uninstall-cheese")], input=answers,
                                 env=full, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, returncode, result.stderr)
         return json.loads(self.state.read_text()), result
 
     def test_stopped_install_loses_only_its_own_images(self):
@@ -71,7 +71,8 @@ class UninstallTest(unittest.TestCase):
         state, result = self.run_uninstall(OWN + NOT_CLASSIC, containers)
         self.assertEqual([c["id"] for c in state["containers"]], ["second1", "v2"])
         self.assertEqual(state["images"], [OWN[1]] + NOT_CLASSIC)
-        self.assertIn(f"could not remove image {OWN[1]}", result.stderr)
+        self.assertIn(f"Kept image {OWN[1]}: a container outside this installation", result.stdout)
+        self.assertIn("CHEESE has been uninstalled.", result.stdout)
 
     def test_images_left_from_the_old_registry_are_removed(self):
         old = [ref.replace(ECR, ACR) for ref in OWN[:2]]
@@ -94,6 +95,45 @@ class UninstallTest(unittest.TestCase):
         state, _ = self.run_uninstall(OWN, containers, COMPOSE_PROJECT_NAME="site2")
         self.assertEqual([c["id"] for c in state["containers"]], ["a"])
         self.assertEqual(state["images"], [OWN[0]])
+
+    def assert_nothing_else_removed(self, result):
+        self.assertTrue((self.home / ".config" / "cheese").exists())
+        self.assertTrue((self.home / ".local" / "bin" / "cheese").exists())
+        self.assertNotIn("CHEESE has been uninstalled.", result.stdout)
+
+    def test_a_missing_checkout_fails_before_anything_is_removed(self):
+        state, result = self.run_uninstall(OWN, [], returncode=1, REPO_FOLDER=str(self.tmp / "gone"))
+        self.assertEqual(state["images"], OWN)
+        self.assertIn("docker-compose.yml not found", result.stderr)
+        self.assertIn("Nothing was removed.", result.stderr)
+        self.assert_nothing_else_removed(result)
+
+    def test_an_unreadable_compose_file_fails_before_anything_is_removed(self):
+        state, result = self.run_uninstall(OWN, [], returncode=1, FAKE_DOCKER_COMPOSE_FAILS="1")
+        self.assertEqual(state["images"], OWN)
+        self.assert_nothing_else_removed(result)
+
+    def test_a_missing_checkout_does_not_stop_an_uninstall_that_keeps_the_images(self):
+        state, _ = self.run_uninstall(OWN, [], answers="y\nn\ny\n", REPO_FOLDER=str(self.tmp / "gone"))
+        self.assertEqual(state["images"], OWN)
+        self.assertFalse((self.home / ".config" / "cheese").exists())
+
+    def test_a_failed_image_removal_keeps_what_a_second_try_needs(self):
+        state, result = self.run_uninstall(OWN, [], returncode=1, FAKE_DOCKER_RMI_FAILS=OWN[2])
+        self.assertEqual(state["images"], [OWN[2]])
+        self.assertIn(f"could not remove image {OWN[2]}", result.stderr)
+        self.assert_nothing_else_removed(result)
+        state, result = self.run_uninstall(state["images"], [])
+        self.assertEqual(state["images"], [])
+        self.assertIn("CHEESE has been uninstalled.", result.stdout)
+
+    def test_the_images_are_listed_before_the_questions(self):
+        _, result = self.run_uninstall(OWN + OTHER_CLASSIC, [], answers="n\nn\nn\n")
+        listed = result.stdout.split("Another CHEESE Classic installation")[0]
+        for ref in OWN:
+            self.assertIn(ref, listed)
+        for ref in OTHER_CLASSIC:
+            self.assertNotIn(ref, listed)
 
 
 if __name__ == "__main__":

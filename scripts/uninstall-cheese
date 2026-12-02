@@ -2,10 +2,6 @@
 
 echo "Uninstalling CHEESE..."
 
-read -p "1. Remove configuration files (y/n)? " remove_config
-read -p "2. Remove images — the CHEESE Classic images this installation uses (y/n)? " remove_images
-read -p "3. Remove scripts (y/n)? " remove_scripts
-
 # Example paths – change as needed
 CONFIG_DIR="${HOME}/.config/cheese"
 SCRIPTS_DIR="${HOME}/.local/bin/cheese"
@@ -20,6 +16,7 @@ REPO_NAME="cheese.azurecr.io 815935788477.dkr.ecr.us-east-1.amazonaws.com"
 # images (and force-removed their containers) from a host that runs both.
 CLASSIC_REPOS="on-prem/cheese/cheese-database on-prem/cheese/cheese-orchestrator on-prem/cheese-search-ui/ on-prem/cheese-electrostatics-inference/ on-prem/cheese-inference/ on-prem/cheese-alignment-service/ on-prem/ketcher/"
 PROJECT="${COMPOSE_PROJECT_NAME:-cheese}"
+COMPOSE_FILE="${REPO_FOLDER:-}/docker-compose.yml"
 
 # classic_refs: keep the stdin references (repo:tag or repo@digest) that are in
 # a classic repository of either registry.
@@ -32,13 +29,10 @@ classic_refs() {
               print $1; next } } }' | sort -u
 }
 
-# own_refs: the images THIS installation uses — what its containers were
-# created from, and what its compose file names for the channel it tracks (so a
-# stopped stack is covered too). Another Classic install on the host, or an
-# older image kept for rollback, has other references and is not listed.
-own_refs() {
-    docker ps -a --filter "label=com.docker.compose.project=$PROJECT" --format '{{.Image}}' 2>/dev/null
-    [ -f "${REPO_FOLDER:-}/docker-compose.yml" ] || return 0
+# compose_refs: the images the compose file names for the channel this
+# installation tracks, on each registry, so a stopped stack is covered too.
+# Fails if compose cannot read the file.
+compose_refs() {
     (
         # Mirror the channel resolution in scripts/_compose-env.
         if [ -z "${CHEESE_IMAGE_TAG:-}" ]; then
@@ -49,32 +43,60 @@ own_refs() {
         fi
         export CHEESE_IMAGE_TAG UID
         for registry in "${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}" $REPO_NAME; do
-            CHEESE_REGISTRY="$registry" docker compose -p "$PROJECT" -f "$REPO_FOLDER/docker-compose.yml" \
-                config --images 2>/dev/null
+            CHEESE_REGISTRY="$registry" docker compose -p "$PROJECT" -f "$COMPOSE_FILE" \
+                config --images 2>/dev/null || exit 1
         done
     )
 }
 
-# Resolve the images BEFORE the configuration goes: the compose file reads it.
-if [[ "$remove_images" == "y" || "$remove_images" == "Y" ]]; then
-    image_refs=$(own_refs | classic_refs)
+# The images THIS installation uses: what its containers were created from and
+# what its compose file names. An older image kept for rollback has another
+# reference and is not listed. Resolved BEFORE the questions, so the list can be
+# shown, and before the configuration goes: the compose file reads it.
+resolve_error=""
+container_images=$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" --format '{{.Image}}' 2>/dev/null)
+if [ ! -f "$COMPOSE_FILE" ]; then
+    resolve_error="docker-compose.yml not found at $COMPOSE_FILE (REPO_FOLDER in ~/.config/cheese/cheese-env-file.conf)"
+elif ! compose_images=$(compose_refs); then
+    resolve_error="docker compose could not read $COMPOSE_FILE"
+fi
+image_refs=""
+for ref in $(printf '%s\n%s\n' "$container_images" "${compose_images:-}" | classic_refs); do
+    docker image inspect "$ref" >/dev/null 2>&1 && image_refs="$image_refs $ref"
+done
+
+if [[ -n "$resolve_error" ]]; then
+    echo "Cannot work out which images this installation uses: $resolve_error." >&2
+elif [[ -n "$image_refs" ]]; then
+    echo "The CHEESE Classic images this installation uses:"
+    printf '   %s\n' $image_refs
+    # Docker cannot tell whose tag it is: a second install that tracks the same
+    # channel names the same images, and has no container to show it if it was
+    # never started or was removed with `docker compose down`.
+    echo "Another CHEESE Classic installation on this host that tracks the same channel uses"
+    echo "the same images and has to pull them again. Answer n to question 2 if it cannot."
+else
+    echo "No CHEESE Classic images of this installation are on this host."
 fi
 
-if [[ "$remove_config" == "y" || "$remove_config" == "Y" ]]; then
-    echo "Removing configuration files..."
-    rm -rf $CONFIG_DIR
-fi
+read -p "1. Remove configuration files (y/n)? " remove_config
+read -p "2. Remove images — the CHEESE Classic images this installation uses (y/n)? " remove_images
+read -p "3. Remove scripts (y/n)? " remove_scripts
 
-# Remove images BEFORE scripts: this uninstaller and the `cheese` dispatcher
-# live in $SCRIPTS_DIR, so deleting it removes the very script that performs
-# the image cleanup. Doing images first means a failed/retried image removal
-# can still fall back to re-running the uninstaller.
+# Images FIRST, and nothing else if they fail: the configuration is what names
+# this installation's images, and this uninstaller and the `cheese` dispatcher
+# live in $SCRIPTS_DIR. Both have to be there for a second try.
 if [[ "$remove_images" == "y" || "$remove_images" == "Y" ]]; then
+    if [[ -n "$resolve_error" ]]; then
+        echo "Nothing was removed. Fix the path and run 'cheese uninstall' again, or answer n to" >&2
+        echo "question 2 and remove the images yourself with 'docker rmi <image>'." >&2
+        exit 1
+    fi
+
     echo "Removing Docker images..."
     removed=0
+    failed=0
     for ref in $image_refs; do
-        docker image inspect "$ref" >/dev/null 2>&1 || continue
-
         # Remove this stack's own containers based on the image, otherwise
         # `docker rmi` refuses to delete an image that is still in use.
         # Only this compose project (default `cheese`): another deployment on the
@@ -86,6 +108,11 @@ if [[ "$remove_images" == "y" || "$remove_images" == "Y" ]]; then
             docker rm -f $containers
         fi
 
+        if [[ -n "$(docker ps -aq --filter "ancestor=$ref")" ]]; then
+            echo "Kept image $ref: a container outside this installation uses it."
+            continue
+        fi
+
         echo "Removing image: $ref"
         # A reference, not an image ID: another tag on the same image stays.
         # Continue on error so one stuck image does not abort the rest of the
@@ -93,7 +120,8 @@ if [[ "$remove_images" == "y" || "$remove_images" == "Y" ]]; then
         if docker rmi "$ref"; then
             removed=$((removed + 1))
         else
-            echo "Warning: could not remove image $ref (still used by a container outside this stack?); continuing." >&2
+            echo "Error: could not remove image $ref." >&2
+            failed=$((failed + 1))
         fi
     done
     echo "Removed $removed CHEESE Classic image(s) of this installation."
@@ -105,6 +133,17 @@ if [[ "$remove_images" == "y" || "$remove_images" == "Y" ]]; then
         echo "Left in place: $left other CHEESE Classic image reference(s) on this host (another installation, or older pulls)."
         echo "Remove them yourself with 'docker rmi <image>' if nothing else needs them."
     fi
+
+    if [[ "$failed" -gt 0 ]]; then
+        echo "$failed image(s) could not be removed. The configuration and scripts were kept:" >&2
+        echo "fix the error above and run 'cheese uninstall' again." >&2
+        exit 1
+    fi
+fi
+
+if [[ "$remove_config" == "y" || "$remove_config" == "Y" ]]; then
+    echo "Removing configuration files..."
+    rm -rf $CONFIG_DIR
 fi
 
 # Scripts last: this removes the uninstaller itself, so nothing after this

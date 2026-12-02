@@ -5,6 +5,8 @@ Installed on PATH as `docker`. Images and containers live in $FAKE_DOCKER_STATE
 (JSON): {"images": [ref, ...], "containers": [{"id", "image", "project"}]}.
 `docker compose ... config --images` prints the classic stack's images for the
 CHEESE_REGISTRY / CHEESE_IMAGE_TAG / CHEESE_CUSTOMER in the environment.
+FAKE_DOCKER_COMPOSE_FAILS makes that command fail; FAKE_DOCKER_RMI_FAILS names
+one reference `docker rmi` refuses.
 """
 
 import json
@@ -22,6 +24,9 @@ def filters(args):
 def main(args):
     state = json.loads(STATE.read_text())
     if args[:1] == ["compose"] and args[-2:] == ["config", "--images"]:
+        if os.environ.get("FAKE_DOCKER_COMPOSE_FAILS"):
+            print("invalid compose file", file=sys.stderr)
+            return 1
         reg, tag, cust = (os.environ[k] for k in ("CHEESE_REGISTRY", "CHEESE_IMAGE_TAG", "CHEESE_CUSTOMER"))
         print(f"{reg}/on-prem/cheese/cheese-database:{tag}")
         print(f"{reg}/on-prem/cheese/cheese-orchestrator:{tag}")
@@ -50,7 +55,7 @@ def main(args):
         state["containers"] = [c for c in state["containers"] if c["id"] not in args[2:]]
     elif args[:1] == ["rmi"]:
         ref = args[1]
-        if any(c["image"] == ref for c in state["containers"]):
+        if ref == os.environ.get("FAKE_DOCKER_RMI_FAILS") or any(c["image"] == ref for c in state["containers"]):
             print(f"Error response from daemon: conflict: unable to remove {ref}", file=sys.stderr)
             return 1
         state["images"].remove(ref)
