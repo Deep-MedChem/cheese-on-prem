@@ -30,21 +30,31 @@ class ConfigPermissionsTest(unittest.TestCase):
         path.chmod(file_mode)
         return path
 
-    def set_permissions(self):
+    def set_permissions(self, **env):
         subprocess.run(["bash", "-c", 'source "$1"; set_config_permissions "$2"', "_",
-                        str(REPO / "scripts" / "_config-permissions"), str(self.config)], check=True)
+                        str(REPO / "scripts" / "_config-permissions"), str(self.config)], check=True,
+                       env={"PATH": os.environ["PATH"], **env})
 
-    def test_private_files_stay_private_and_nothing_is_world_writable(self):
+    def update_scripts(self):
+        repo = self.tmp / "repo"  # a copy: update-scripts runs `git pull` in REPO_FOLDER
+        if not repo.exists():
+            shutil.copytree(REPO / "scripts", repo / "scripts")
+            shutil.copytree(REPO / "install", repo / "install")
+        result = subprocess.run(["bash", str(repo / "scripts" / "update-scripts")], capture_output=True, text=True,
+                                env={"PATH": os.environ["PATH"], "HOME": str(self.home), "REPO_FOLDER": str(repo)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_stricter_files_keep_their_mode_and_nothing_is_group_or_world_writable(self):
         key = self.write("aws-credentials.conf", 0o600)
         other_secret = self.write("supabase.env", 0o600)
+        tls_key = self.write("nginx.key", 0o640)
         env = self.write("cheese-env-file.conf", 0o777)
-        group_only = self.write("nginx.conf", 0o640)
         self.config.chmod(0o700)  # as `cheese aws-auth` leaves it
         self.set_permissions()
         self.assertEqual(mode(key), 0o600)
         self.assertEqual(mode(other_secret), 0o600)
+        self.assertEqual(mode(tls_key), 0o640)
         self.assertEqual(mode(env), 0o755)
-        self.assertEqual(mode(group_only), 0o644)
         self.assertEqual(mode(self.config), 0o700)
 
     def test_a_key_opened_up_by_an_earlier_update_is_closed_again(self):
@@ -54,16 +64,41 @@ class ConfigPermissionsTest(unittest.TestCase):
         self.assertEqual(mode(key), 0o600)
         self.assertEqual(mode(self.config), 0o755)
 
-    def test_update_scripts_keeps_the_key_private(self):
-        repo = self.tmp / "repo"  # a copy: update-scripts runs `git pull` in REPO_FOLDER
-        shutil.copytree(REPO / "scripts", repo / "scripts")
-        shutil.copytree(REPO / "install", repo / "install")
+    def test_a_key_at_a_custom_path_is_closed_too(self):
+        for how in ("environment", "config file"):
+            with self.subTest(recorded_in=how):
+                custom = self.tmp / f"keys-{how[:3]}" / "cheese-aws.conf"
+                custom.parent.mkdir()
+                custom.write_text("x\n")
+                custom.chmod(0o777)
+                if how == "environment":
+                    self.set_permissions(CHEESE_AWS_CREDENTIALS_FILE=str(custom))
+                else:
+                    self.write("cheese-env-file.conf", 0o644).write_text(
+                        f"CHEESE_CUSTOMER=acme\nCHEESE_AWS_CREDENTIALS_FILE={custom}\n")
+                    self.set_permissions()
+                self.assertEqual(mode(custom), 0o600)
+
+    def test_update_scripts_twice_on_an_install_made_by_the_old_installer(self):
+        scripts = self.home / ".local" / "bin" / "cheese"
+        scripts.chmod(0o777)
+        old_script = scripts / "cheese"
+        old_script.write_text("#!/bin/bash\n")
+        old_script.chmod(0o777)
         key = self.write("aws-credentials.conf", 0o600)
-        result = subprocess.run(["bash", str(repo / "scripts" / "update-scripts")], capture_output=True, text=True,
-                                env={"PATH": os.environ["PATH"], "HOME": str(self.home), "REPO_FOLDER": str(repo)})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(mode(key), 0o600)
-        self.assertTrue((self.home / ".local" / "bin" / "cheese" / "cheese").exists())
+        custom = self.tmp / "cheese-aws.conf"
+        custom.write_text("x\n")
+        custom.chmod(0o777)
+        self.write("cheese-env-file.conf", 0o777).write_text(f"CHEESE_AWS_CREDENTIALS_FILE={custom}\n")
+        tls_key = self.write("nginx.key", 0o640)
+        for _ in range(2):
+            self.update_scripts()
+            self.assertEqual(mode(key), 0o600)
+            self.assertEqual(mode(custom), 0o600)
+            self.assertEqual(mode(tls_key), 0o640)
+            self.assertEqual(mode(scripts), 0o755)
+            for installed in scripts.iterdir():
+                self.assertEqual(mode(installed) & 0o022, 0, installed.name)
 
 
 if __name__ == "__main__":

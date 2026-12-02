@@ -65,7 +65,7 @@ echo "Preparing folders..."
 
 mkdir -p "${HOME}/.config"
 mkdir -p "${HOME}/.config/cheese"
-# Readable by the containers, writable by the owner, private files left private.
+# Writable by the owner only; private files are left private.
 source ./scripts/_config-permissions
 set_config_permissions "${HOME}/.config/cheese"
 
@@ -73,7 +73,7 @@ mkdir -p "${HOME}/.local"
 mkdir -p "${HOME}/.local/bin"
 mkdir -p "${HOME}/.local/bin/cheese"
 # Scripts this user runs: nobody else may replace them.
-chmod -R u+rwX,go+rX,go-w "${HOME}/.local/bin/cheese"
+set_scripts_permissions "${HOME}/.local/bin/cheese"
 
 # ── Job-data directory ────────────────────────────────────────────────────────
 # CHEESE persists job state (search jobs, downloads) on disk. The jobs containers
