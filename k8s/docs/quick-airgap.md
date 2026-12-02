@@ -5,18 +5,20 @@ It needs kubectl, Helm and Python 3.9+ and reads every site fact from `site.yaml
 
 **Before you start** (airgap.md, steps 1-3): kit and images verified and imported; a namespace
 with `default-deny-egress.yaml`, the data PVC and the registry pull Secret; `site.yaml` copied from
-`site.example.yaml` and edited. The namespace must admit `hostPath` volumes.
+`site.example.yaml` and edited. With a machine licence the namespace must admit `hostPath` volumes;
+for a cluster licence, see airgap.md, Cluster licence.
 
 ```bash
 SITE=(--context "$KUBE_CONTEXT" --namespace cheese)
 
 ./site-install identity "${SITE[@]}" > reply.txt        # 1. send reply.txt to DeepMedChem
+                                                        #    cluster licence: add the printed networkPolicy lines to site.yaml
 
 ./site-install deploy "${SITE[@]}" --license license.json \
   --media /srv/cheese-core --core-digest sha256:<core digest>   # 2. import, install, verify
 ```
 
-`--media` is the extracted core bundle on the licensed node. If the storage team imported the data
+`--media` is the extracted core bundle on the licensed node (cluster licence: on `offline.importNode`). If the storage team imported the data
 on a host, use `--data-present` instead of `--media` and `--core-digest`.
 
 | Later | Command |
@@ -27,7 +29,7 @@ on a host, use `--data-present` instead of `--media` and `--core-digest`.
 | Roll back | `helm rollback`, see airgap.md |
 
 Each run applies `site.yaml` as the complete configuration: values set any other way are dropped.
-It stores the licence only with `--license`, never replaces a different one without
+It checks that a cluster licence names this cluster, and stores the licence only with `--license`, never replaces a different one without
 `--replace-license`, and deletes nothing. The API is unavailable while its libraries load.
 
 **After an error**, fix the cause and repeat the command. Imported data is verified again, not

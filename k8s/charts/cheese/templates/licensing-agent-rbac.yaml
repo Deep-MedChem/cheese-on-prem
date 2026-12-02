@@ -1,15 +1,10 @@
 {{- if .Values.licensingAgent.enabled -}}
 {{- /*
 Licence agent identity. Its only permission: `get` the kube-system Namespace,
-whose UID is the fingerprint. scope namespace = Role in kube-system; cluster =
-ClusterRole narrowed by resourceNames. rbac.create=false: wire it yourself.
+whose UID is the fingerprint. rbac.create=false: wire it yourself.
 */ -}}
 {{- $la := .Values.licensingAgent -}}
 {{- $saName := include "cheese.licensingAgentServiceAccountName" . -}}
-{{- $rbacName := printf "%s-licensing-agent-fingerprint" .Release.Name -}}
-{{- if not (has $la.rbac.scope (list "namespace" "cluster")) -}}
-{{- fail (printf "licensingAgent.rbac.scope %q is not supported (use 'namespace' or 'cluster')" $la.rbac.scope) -}}
-{{- end -}}
 {{- if $la.serviceAccount.create }}
 apiVersion: v1
 kind: ServiceAccount
@@ -23,64 +18,6 @@ metadata:
   {{- end }}
 {{- end }}
 {{- if $la.rbac.create }}
-{{- if eq $la.rbac.scope "namespace" }}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ $rbacName }}
-  namespace: kube-system
-  labels:
-    {{- include "cheese.componentLabels" (list . "licensing-agent") | nindent 4 }}
-rules:
-  - apiGroups: [""]
-    resources: ["namespaces"]
-    resourceNames: ["kube-system"]
-    verbs: ["get"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ $rbacName }}
-  namespace: kube-system
-  labels:
-    {{- include "cheese.componentLabels" (list . "licensing-agent") | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ $rbacName }}
-subjects:
-  - kind: ServiceAccount
-    name: {{ $saName }}
-    namespace: {{ .Release.Namespace }}
-{{- else }}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: {{ $rbacName }}
-  labels:
-    {{- include "cheese.componentLabels" (list . "licensing-agent") | nindent 4 }}
-rules:
-  - apiGroups: [""]
-    resources: ["namespaces"]
-    resourceNames: ["kube-system"]
-    verbs: ["get"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: {{ $rbacName }}
-  labels:
-    {{- include "cheese.componentLabels" (list . "licensing-agent") | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: {{ $rbacName }}
-subjects:
-  - kind: ServiceAccount
-    name: {{ $saName }}
-    namespace: {{ .Release.Namespace }}
-{{- end }}
+{{- include "cheese.kubeSystemReader" (dict "root" . "key" "licensingAgent" "component" "licensing-agent" "name" (printf "%s-licensing-agent-fingerprint" .Release.Name) "sa" $saName "rbac" $la.rbac) }}
 {{- end }}
 {{- end }}

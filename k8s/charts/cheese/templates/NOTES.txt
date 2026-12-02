@@ -18,6 +18,11 @@ UI: {{ range .Values.platformUi.ingress.hosts }}http{{ if $.Values.platformUi.in
 {{- if .Values.platform.ingress.enabled }}
 API: {{ range .Values.platform.ingress.hosts }}http{{ if $.Values.platform.ingress.tls }}s{{ end }}://{{ . }}/ {{ end }}(keyless: keep it behind your own authentication)
 {{- end }}
+{{- if .Values.platform.licence.clusterBound }}
+
+Licence: cluster licence (v1a). The API checks the cluster ID at start and daily:
+  kubectl -n {{ .Release.Namespace }} exec deploy/cheese-platform -c platform -- python -c "import entrypoint; entrypoint.main()" verify-license
+{{- end }}
 {{- if .Values.licensingAgent.enabled }}
 
 Licence: the agent is ready once a licence file is on disk:

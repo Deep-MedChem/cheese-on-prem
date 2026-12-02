@@ -19,7 +19,7 @@ flowchart LR
 
 | Pod | Kind | Replicas | Strategy | Probes |
 |---|---|---|---|---|
-| `cheese-platform` | Deployment | 1 | `Recreate` (opt-in `RollingUpdate`, surge 1) | startup `/health/live` up to 2 h; readiness `/health/ready`; liveness `/health/live`, 6 × 10 s |
+| `cheese-platform` | Deployment | `platform.replicas` (1) | `Recreate` (opt-in `RollingUpdate`, surge 1) | startup `/health/live` up to 2 h; readiness `/health/ready`; liveness `/health/live`, 6 × 10 s |
 | `cheese-platform-ui` | Deployment | `platformUi.replicaCount` | RollingUpdate | `/health` |
 | `dmch-licensing-agent` | Deployment | 1 | `Recreate` | readiness only |
 | `<release>-release-sync-install` | Job | | | |
@@ -36,7 +36,9 @@ answers only after loading; the 2-hour startup probe covers that. Readiness stay
 | `/data/releases` | data claim, `subPath: releases` | ro |
 | `/data/models` | data claim, `subPath: models` | ro |
 | `/licenses/agent` | state claim, `subPath: licensing` (agent on) | ro |
-| `/licenses/v0` | Secret `platform.licence.existingSecret` (v0 file) | ro |
+| `/licenses/v0` | Secret `platform.licence.existingSecret` (v0 or v1a file) | ro |
+| `/licenses/host-id` | the node's `/etc/machine-id` (offline, v0 file) | ro |
+| `/var/run/secrets/kubernetes.io/serviceaccount` | token of ServiceAccount `cheese-platform` (`platform.licence.clusterBound`) | ro |
 | `/var/cache/dmc-platform` | `emptyDir` (or PVC: `platform.cache.type: pvc`) | rw |
 | `/var/lib/dmc-platform`, `/tmp` | `emptyDir` | rw |
 
@@ -50,7 +52,9 @@ The root filesystem is read-only.
 | `LOCAL_LIBRARY_MANIFESTS_JSON` | enabled `platform.libraries`, in release order |
 | `MODEL_ROOT=/data/models/<sha256>`, `MODEL_MANIFEST_SHA256` | release `models[]` (`platform.modelId`) |
 | `RELEASE_PUBLIC_KEY_B64` | `platform.releasePublicKeyB64`, checked against the release's data-signing key sha256 |
-| `DMC_LICENSE_V1_FILE` / `DMC_LICENSE_FILE` | licence agent / v0 Secret |
+| `DMC_LICENSE_V1_FILE` / `DMC_LICENSE_FILE` | licence agent / offline licence Secret |
+| `DMC_HOST_ID_FILE` | offline with a v0 file |
+| `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` | Kubernetes; a v1a file is checked through that address |
 
 The product name and the licence public keys are compiled into the image.
 
@@ -58,7 +62,7 @@ The product name and the licence public keys are compiled into the image.
 
 | Pod | Ingress from | Egress to |
 |---|---|---|
-| `cheese-platform` | UI pods; `networkPolicy.ingressFrom` when `platform.ingress` is on | none |
+| `cheese-platform` | UI pods; `networkPolicy.ingressFrom` when `platform.ingress` is on | none; with `platform.licence.clusterBound`, `networkPolicy.apiServer` (443, 6443) |
 | `cheese-platform-ui` | `networkPolicy.ingressFrom` | `cheese-platform:8000`, DNS |
 | `dmch-licensing-agent` | none | `networkPolicy.licensingAgent` (443, 6443), DNS |
 | release sync | none | `networkPolicy.releaseSync` (443), DNS |

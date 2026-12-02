@@ -1,6 +1,7 @@
 {{- if and .Values.offline.enabled .Values.offline.importMedia }}
 {{- if not (regexMatch "^sha256:[0-9a-f]{64}$" .Values.offline.trustedDigest) }}{{ fail "offline.importMedia needs offline.trustedDigest=sha256:<64 hex>" }}{{ end }}
-# Render separately, like the identity Job. Media is a folder on the licensed node;
+{{- if not (or .Values.offline.importNode (index .Values.platform.nodeSelector "kubernetes.io/hostname")) }}{{ fail "offline.importMedia needs offline.importNode: the node whose folder holds the media" }}{{ end }}
+# Render separately, like the identity Job. Media is a folder on offline.importNode (default: the licensed node);
 # ConfigMap cheese-import holds import-offline-data and rendered.yaml.
 apiVersion: batch/v1
 kind: Job
@@ -23,7 +24,11 @@ spec:
       {{- . | nindent 6 }}
       {{- end }}
       nodeSelector:
+        {{- if .Values.offline.importNode }}
+        kubernetes.io/hostname: {{ .Values.offline.importNode | quote }}
+        {{- else }}
         {{- toYaml .Values.platform.nodeSelector | nindent 8 }}
+        {{- end }}
       {{- with .Values.platform.tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}

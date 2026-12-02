@@ -1,0 +1,148 @@
+"""site-install: licence kind and cluster checks, API egress lines, cluster identity.
+
+python3 -m unittest discover -s k8s/tests
+"""
+
+import importlib.machinery
+import importlib.util
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "site-install"
+UID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+
+
+def load_script():
+    loader = importlib.machinery.SourceFileLoader("site_install", str(SCRIPT))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    with mock.patch.object(sys, "dont_write_bytecode", True):
+        loader.exec_module(module)
+    return module
+
+
+si = load_script()
+
+
+def site(cluster_bound, licence=None, replace=False):
+    """A Site past preflight, without a chart or a cluster."""
+    s = object.__new__(si.Site)
+    s.args = SimpleNamespace(context="ctx", namespace="cheese", license=licence, replace_license=replace)
+    s.cluster_bound, s.license, s.key = cluster_bound, "cheese-offline-license", "license.json"
+    s.get = mock.Mock(return_value=None)          # no Secret yet
+    s.kube = mock.Mock(return_value=UID + "\n")   # kubectl get namespace kube-system
+    return s
+
+
+class LicenceFileTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+
+    def file(self, content):
+        path = self.dir / "license.json"
+        path.write_text(content if isinstance(content, str) else json.dumps(content))
+        return path
+
+    def cluster(self, uid=UID):
+        return self.file({"schema": 3, "cluster_uid": uid, "product_name": "cheese", "signature": "x"})
+
+    def machine(self):
+        return self.file({"ID": "abc", "signature": "x"})
+
+    def test_cluster_licence_on_a_cluster_bound_site_is_stored(self):
+        s = site(True, self.cluster())
+        self.assertTrue(callable(s.check_license()))
+        s.kube.assert_called_with("get", "namespace", "kube-system", "-o", "jsonpath={.metadata.uid}")
+
+    def test_cluster_licence_needs_cluster_bound(self):
+        with self.assertRaisesRegex(si.Failed, "is a cluster licence: set platform.licence.clusterBound"):
+            site(False, self.cluster()).check_license()
+
+    def test_cluster_licence_for_another_cluster_is_refused(self):
+        other = "00000000-0000-4000-8000-000000000001"
+        with self.assertRaisesRegex(si.Failed, f"is for cluster {other}; this cluster is {UID}"):
+            site(True, self.cluster(other)).check_license()
+
+    def test_machine_licence_on_a_cluster_bound_site_is_refused(self):
+        with self.assertRaisesRegex(si.Failed, "is a machine licence"):
+            site(True, self.machine()).check_license()
+
+    def test_machine_licence_on_a_node_bound_site_is_stored(self):
+        s = site(False, self.machine())
+        self.assertTrue(callable(s.check_license()))
+        s.kube.assert_not_called()
+
+    def test_other_files_are_refused(self):
+        for content in ("not json", "[1, 2]", {"signature": "x"}, {"ID": "abc"}, "\udcff"):
+            with self.subTest(content=content):
+                path = self.dir / "license.json"
+                path.write_bytes(b"\xff\xfe" if content == "\udcff" else
+                                 (content if isinstance(content, str) else json.dumps(content)).encode())
+                with self.assertRaisesRegex(si.Failed, "is not the licence file"):
+                    site(True, path).check_license()
+
+
+def fake_api(service_ips=("10.96.0.1",), endpoints=("172.18.0.2",), service_port=443, endpoint_port=6443):
+    service = {"spec": {"clusterIP": service_ips[0], "clusterIPs": list(service_ips),
+                        "ports": [{"port": service_port}]}}
+    slices = {"items": [{"endpoints": [{"addresses": [a]} for a in endpoints],
+                         "ports": [{"port": endpoint_port}]}]}
+
+    def run(command, stdin=None, private=False):
+        assert command[:5] == ["kubectl", "--context", "ctx", "-n", "default"], command
+        return json.dumps(service if "service" in command else slices)
+    return run
+
+
+class ApiEgressTest(unittest.TestCase):
+    def test_lists_the_service_and_the_api_server_addresses(self):
+        s = site(True)
+        s.run = fake_api()
+        text = s.api_egress()
+        self.assertIn("      - ipBlock: {cidr: 10.96.0.1/32}\n      - ipBlock: {cidr: 172.18.0.2/32}", text)
+        self.assertNotIn("egressPorts", text)  # the chart's default ports cover 443 and 6443
+
+    def test_other_ports_and_ipv6(self):
+        s = site(True)
+        s.run = fake_api(service_ips=("10.96.0.1", "fd00::1"), endpoints=("172.18.0.2", "172.18.0.2"),
+                         endpoint_port=8443)
+        text = s.api_egress()
+        self.assertIn("{cidr: fd00::1/128}", text)
+        self.assertEqual(text.count("172.18.0.2/32"), 1)
+        self.assertIn("    egressPorts: [443, 8443]", text)
+
+    def test_unreadable_api_addresses_point_to_the_guide(self):
+        s = site(True)
+        s.run = mock.Mock(side_effect=si.Failed("kubectl: forbidden"))
+        self.assertIn("Could not read the Kubernetes API addresses (kubectl: forbidden)", s.api_egress())
+
+
+class IdentityTest(unittest.TestCase):
+    def test_cluster_identity_prints_the_cluster_id_and_starts_no_job(self):
+        s = site(True)
+        s.version, s.pins = "2026.12.0", {"releases/vast-2026-h2/2026-h2.3": "/data/x"}
+        s.run = fake_api()
+        s.job = mock.Mock()
+
+        def preflight(extra=()):
+            self.assertEqual(list(extra), ["--set", si.PLACEHOLDER_EGRESS])
+        s.preflight = preflight
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            s.identity()
+        self.assertEqual(out.getvalue(), f"CHEESE 2026.12.0 licence request\ncluster: {UID}\n"
+                                         "libraries: vast-2026-h2=2026-h2.3\n")
+        self.assertIn("{cidr: 172.18.0.2/32}", err.getvalue())  # for the site admin, not the request
+        s.job.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

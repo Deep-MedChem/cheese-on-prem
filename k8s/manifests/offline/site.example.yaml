@@ -4,6 +4,9 @@ onprem:
 platform:
   nodeSelector:
     kubernetes.io/hostname: node-1          # the licensed node
+  # Cluster licence instead: drop nodeSelector, set the lines below and
+  # networkPolicy.apiServer.egressTo (airgap.md, Cluster licence).
+  # licence: { clusterBound: true }
   libraries:                                # database_ids from the release notes
     mcule-aa-in-stock: { enabled: true }
     vast-2026-h2: { enabled: true }
