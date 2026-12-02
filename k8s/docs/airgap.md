@@ -4,11 +4,11 @@ The licence is a file bound to your cluster: the search API may run on any node,
 needs the internet. Nodes pull only from your registry. For a first test on a single node, see
 [One-node trial](#one-node-trial).
 
-DeepMedChem supplies the selected library and model media, two private OCI image layouts, and a Kubernetes kit. One customer handoff item holds the transfer location, database releases, independent checksums for the kit, chart, release file and core manifest, and the licence file when issued. Your Artifactory credentials and cluster credentials stay with your team.
+DeepMedChem supplies the selected library and model media, two private OCI image layouts and a Kubernetes kit, and separately the transfer location, the database releases, checksums for the kit, chart, release file and core manifest, and the licence file. Your Artifactory credentials and cluster credentials stay with your team.
 
 | Host | Needs |
 |---|---|
-| Connected | AWS CLI, [crane](https://github.com/google/go-containerregistry), Python 3.9+ with PyYAML |
+| Connected (only to export the images yourself) | AWS CLI, [crane](https://github.com/google/go-containerregistry), Python 3.9+ with PyYAML |
 | Site | kubectl, Helm, crane, Python 3.9+ with PyYAML |
 
 PyYAML is needed by `transfer-images` only. Without a site package mirror, carry the wheel for the
@@ -39,7 +39,7 @@ with the memory request equal to the memory limit (the chart refuses to render o
 
 ## 2. Mirror the images
 
-DeepMedChem normally exports the OCI layouts on its connected staging host. If the layouts arrived with the media, go directly to the import command. For a vendor-side export, use the authorized read-only ECR profile:
+The OCI layouts normally arrive with the media: go to the import command. If you have pull access to DeepMedChem's registry instead, export them on a connected host with your read-only profile:
 
 ```bash
 aws ecr get-login-password --profile dmch-cheese --region us-east-1 \
@@ -126,7 +126,7 @@ root are refused, so `releases`, `models` and the folders in them must be real d
 
 ### Cluster licence
 
-One file for the whole cluster, for a fixed term, usually a year. It is bound to the UID of the
+One file for the whole cluster, valid until the date in the file. It is bound to the UID of the
 `kube-system` namespace. Send DeepMedChem this cluster ID:
 
 ```bash

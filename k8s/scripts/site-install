@@ -227,7 +227,7 @@ class Site:
                              f"this cluster is {self.cluster_id()}")
         elif "ID" in licence:
             if self.cluster_bound:
-                raise Failed(f"{self.args.license} is a machine licence for one node: remove "
+                raise Failed(f"{self.args.license} is a one-node licence: remove "
                              "platform.licence.clusterBound from site.yaml and pin platform.nodeSelector, "
                              "or ask DeepMedChem for a cluster licence")
         else:

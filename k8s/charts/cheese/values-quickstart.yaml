@@ -3,8 +3,6 @@
 #
 #   helm install cheese charts/cheese -n cheese --create-namespace \
 #     -f charts/cheese/values-quickstart.yaml -f my-kind.yaml
-#
-# Steps (images, data, licence): k8s/local-dev/README.md.
 
 onprem:
   registry: ""                             # images side-loaded with `kind load docker-image`
@@ -26,7 +24,7 @@ platform:
   libraries:
     mcule-aa-in-stock: { enabled: true }
   licence:
-    existingSecret: cheese-licence-v0      # offline v0 file for the kind node (see local-dev/README.md)
+    existingSecret: cheese-offline-license # one-node licence file for the kind node
 
 platformUi:
   image:

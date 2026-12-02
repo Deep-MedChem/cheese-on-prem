@@ -1,25 +1,21 @@
-# Licensing on Kubernetes <kbd>☸️ k8s</kbd> <kbd>🌐 v1 licensing</kbd>
+# Licensing on Kubernetes <kbd>☸️ k8s</kbd>
 
 The CHEESE platform pod refuses to serve without a valid licence. The chart
-supports three licence kinds:
+supports three kinds:
 
-| | ✈️ **v0, offline file** | ✈️ **v1ag, offline cluster file** | 🌐 **v1, licence key** (the agent) |
+| | 🌐 **Licence key** (the agent) | ✈️ **Cluster licence file** | 🧪 **One-node licence file** |
 |---|---|---|---|
-| You were given | a signed licence **file** | a signed licence **file** | a `DMCH-…` **key** |
-| Bound to | **one machine's** hardware id | **the cluster** (its `kube-system` namespace UID) | **the cluster** (its `kube-system` namespace UID) |
-| Valid for | the contract term | a fixed term, usually a year; renewed by a new file | 30 days, renewed daily by the agent |
-| Needs network | never | the Kubernetes API, inside the cluster | a daily outbound HTTPS check-in |
-| Chart setting | `platform.licence.existingSecret` | the same, plus `platform.licence.clusterBound: true` | `licensingAgent.enabled: true` |
-| Fits | a single-node cluster you pin the pod to | any cluster without internet; nodes may come and go | any cluster; nodes may come and go |
-
-The platform image verifies the licence's fingerprint. A cluster-bound (v1)
-licence works only with an image that accepts it; check yours with
-`verify-license` (see [Check the licence](#check-the-licence)) before you rely on it.
+| You were given | a `DMCH-…` **key** | a signed licence **file** | a signed licence **file** |
+| Bound to | **the cluster** (its `kube-system` namespace UID) | **the cluster** (its `kube-system` namespace UID) | **one node's** hardware id |
+| Valid for | 30 days, renewed daily by the agent | until the date in the file; renewed by a new file | until the date in the file |
+| Needs network | a daily outbound HTTPS check-in | the Kubernetes API, inside the cluster | never |
+| Chart setting | `licensingAgent.enabled: true` | `platform.licence.existingSecret` + `platform.licence.clusterBound: true` | `platform.licence.existingSecret` + `platform.nodeSelector` |
+| Fits | any cluster with outbound HTTPS; nodes may come and go | any cluster without internet; nodes may come and go | a first test only: the API stops when that node is drained or replaced |
 
 ⚠️ A **`DMCH-PP-…` token is not a licence key.** It is a partner token that
 issues keys via `POST /partner/v1/licenses`. The chart refuses to render with one.
 
-## v1: the licence agent
+## Licence key: the agent
 
 ### Enable it
 
@@ -69,8 +65,8 @@ nodes can be replaced with nothing to do, and **every release in the same
 cluster has the same fingerprint**: one licence covers one cluster. A partner
 deploying at several end-customers needs one key per end-customer cluster.
 
-`max_activations` (default 1) is how many live installations one key may have.
-When it is full, activation fails with `409 max_activations_reached` and the log
+Each key allows a fixed number of live installations (`max_activations`).
+When they are in use, activation fails with `409 max_activations_reached` and the log
 lists the live activations.
 
 ### The one permission it needs
@@ -101,10 +97,41 @@ elsewhere chowns the whole volume on every start. On identity-enforcing volumes
 container off with `licensingAgent.prepareDataDir.enabled: false` if you prepare
 the folders yourself.
 
-## v0: an offline licence file
+## Cluster licence file
 
-For a cluster without outbound HTTPS. The file is bound to **one node** and runs
-to the contract end; a replaced node needs a new file.
+For a cluster without outbound HTTPS. The file names the cluster's `kube-system`
+namespace UID; the platform reads that UID through the Kubernetes API with its own
+ServiceAccount, allowed only `get` on that one Namespace.
+
+1. Send DeepMedChem `kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'`.
+2. Store the file you get back, without editing it:
+
+```bash
+kubectl -n cheese create secret generic cheese-offline-license --from-file=license.json=<your file>
+```
+
+3. Let the platform reach the Kubernetes API:
+
+```yaml
+licensingAgent: { enabled: false }
+platform:
+  licence:
+    existingSecret: cheese-offline-license
+    clusterBound: true
+networkPolicy:
+  apiServer:
+    egressTo:                       # the kubernetes Service IP and the API server addresses
+      - ipBlock: { cidr: 10.96.0.1/32 }
+      - ipBlock: { cidr: 172.18.0.2/32 }
+```
+
+Addresses, RBAC scope, Cilium and renewal: [airgap.md, Cluster licence](airgap.md#cluster-licence).
+
+## One-node licence file
+
+For a first test only. The file is bound to **one node**: the API runs on that node
+with one replica, and does not start when the node is drained, replaced or
+reinstalled until a file for its new node is installed.
 
 1. Pick the node and read its id with the platform image (it runs without a
    licence). The digest is the backend's in the chart's `release.yaml`:
@@ -122,45 +149,19 @@ kubectl -n cheese run machine-id --rm -i --restart=Never \
 3. Install it and pin the platform to that node:
 
 ```bash
-kubectl -n cheese create secret generic cheese-licence-v0 --from-file=license.json=<your file>
+kubectl -n cheese create secret generic cheese-offline-license --from-file=license.json=<your file>
 ```
 
 ```yaml
 licensingAgent: { enabled: false }
 platform:
   licence:
-    existingSecret: cheese-licence-v0
+    existingSecret: cheese-offline-license
   nodeSelector:
     kubernetes.io/hostname: <the node the licence was issued for>
 ```
 
 On cloud VMs, nodes of one instance type can share an id; pin the node anyway.
-
-## v1ag: an offline cluster licence file
-
-For a cluster without outbound HTTPS whose API should not be tied to one node.
-The file names the cluster's `kube-system` namespace UID; the platform reads that
-UID through the Kubernetes API with its own ServiceAccount, allowed only `get` on
-that one Namespace.
-
-1. Send DeepMedChem `kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'`.
-2. Store the file you get back as for v0 (`cheese-licence-v0` above).
-3. Let the platform reach the Kubernetes API, and drop the node pin:
-
-```yaml
-licensingAgent: { enabled: false }
-platform:
-  licence:
-    existingSecret: cheese-licence-v0
-    clusterBound: true
-networkPolicy:
-  apiServer:
-    egressTo:                       # the kubernetes Service IP and the API server addresses
-      - ipBlock: { cidr: 10.96.0.1/32 }
-      - ipBlock: { cidr: 172.18.0.2/32 }
-```
-
-Addresses, RBAC scope, Cilium and renewal: [airgap.md, Cluster licence](airgap.md#cluster-licence).
 
 ## Check the licence
 
@@ -180,10 +181,9 @@ drop its retry backoff while the licence on disk stays valid for ~30 days.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| platform: `issued for a different machine (fingerprint mismatch)` or `host identity … is missing` with only the agent licence | the image does not accept cluster-bound licences | use an image that does, or a v0 file on a pinned node |
 | agent: `403 … /namespaces/kube-system` | Role/RoleBinding missing, or another ServiceAccount | check `licensingAgent.rbac.create` / `serviceAccount.name`; try `rbac.scope: cluster` |
-| platform: `License in … uses schema 3, which this image does not support` | a v1ag file on an image that predates it | update the image |
-| platform: `… is bound to Kubernetes cluster X, but this is Kubernetes cluster Y` | a v1ag file for another (or a rebuilt) cluster | send DeepMedChem the UID it prints |
+| platform: `License in … uses schema 3, which this image does not support` | a cluster licence file on an image older than cluster licence files | update the image |
+| platform: `… is bound to Kubernetes cluster X, but this is Kubernetes cluster Y` | a cluster licence file for another (or a rebuilt) cluster | send DeepMedChem the UID it prints |
 | platform: `… has no service account token` | `platform.licence.clusterBound` is off | set it; the chart then mounts a token |
 | platform: `… may not read the kube-system namespace (403 Forbidden)` | the platform Role is missing | check `platform.rbac.create`; try `platform.rbac.scope: cluster` |
 | platform: `… Kubernetes API at … could not be reached` / `was refused` | a NetworkPolicy blocks it | list the API server addresses in `networkPolicy.apiServer.egressTo` |
@@ -197,18 +197,10 @@ drop its retry backoff while the licence on disk stays valid for ~30 days.
 
 `815935788477.dkr.ecr.us-east-1.amazonaws.com/on-prem/licensing/dmch-licensing-agent`:
 one agent for all DeepMedChem on-prem products, so it sits outside
-`on-prem/cheese/`, and every product's pull role is granted `on-prem/licensing/*`.
-Its tag is set in `licensingAgent.image.tag` and versions independently of
-CHEESE; `licensingAgent.image.digest` pins it. A local build:
-
-```yaml
-licensingAgent:
-  image: { registry: "", repository: dmch-licensing-agent, tag: dev, pullPolicy: Never }
-```
+`on-prem/cheese/`. Its tag is set in `licensingAgent.image.tag` and versions
+independently of CHEESE; `licensingAgent.image.digest` pins it.
 
 ## Notes
 
-- The agent's `CHEESE_*` environment variables are its client contract; the
-  server side was renamed to `DMCH_LICENSING_*`. Do not rename the client side.
 - With `helm template` + `kubectl apply -n cheese`, the `kube-system` Role is
   refused (namespace mismatch). Apply that object without `-n`, or use `helm install`.

@@ -64,4 +64,4 @@ it is logged and skipped.
 ## kind
 
 On kind, the chart's hostPath PV (`deployment.storage.hostPath`) is inside the
-node container. See [../local-dev/README.md](../local-dev/README.md).
+node container.
