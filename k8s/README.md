@@ -36,8 +36,8 @@ the search libraries onto your storage.
 - **No accounts, no secrets in the API or UI.** The search-only platform is
   account-free. Anyone who reaches the UI can search; put it behind your
   ingress's authentication if that matters.
-- **Everything is pinned.** A released chart carries `release.yaml`: the image
-  digests, the library releases and the model it was tested with. You choose
+- **Nothing changes unless you upgrade.** A chart version fixes the image
+  digests, the library releases and the model, all checked by hash. You choose
   *which* libraries to serve, never their versions.
 - Hardened pods: non-root (API uid 10001, UI uid 1000), read-only root
   filesystem, all capabilities dropped, `RuntimeDefault` seccomp. Only short init

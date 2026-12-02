@@ -197,8 +197,9 @@ platform:
     kubernetes.io/hostname: node-1  # the licensed node; it also holds the media for step 4
 ```
 
-The API then mounts the node's `/etc/machine-id` read-only (`hostPath`) and has no egress. Render
-again (step 1), then read the node's identity and send it to DeepMedChem:
+The API then mounts the node's `/etc/machine-id` read-only (`hostPath`) and has no egress, and so
+does the identity Job below: like the import Job, both need the `hostPath` approved for that node
+and path. Render again (step 1), then read the node's identity and send it to DeepMedChem:
 
 ```bash
 JOB=$(helm template "${CHART[@]}" --kube-version "$KUBE_VERSION" --set offline.identityProbe=true \

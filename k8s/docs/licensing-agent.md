@@ -138,6 +138,8 @@ For a first test only. The file is bound to **one node**: the API runs on that n
 with one replica, and does not start when the node is drained, replaced or
 reinstalled until a file for its new node is installed.
 
+On an air-gapped cluster, use [airgap.md, One-node trial](airgap.md#one-node-trial) instead.
+
 1. Pick the node and read its id with the platform image (it runs without a
    licence). The digest is the backend's in the chart's `release.yaml`:
 
@@ -145,7 +147,10 @@ reinstalled until a file for its new node is installed.
 DIGEST=$(tar -xzOf cheese-<release>.tgz cheese/release.yaml | awk '/dmc-platform-backend/{f=1} f&&/digest:/{print $2; exit}')
 kubectl -n cheese run machine-id --rm -i --restart=Never \
   --image=815935788477.dkr.ecr.us-east-1.amazonaws.com/on-prem/cheese/dmc-platform-backend@$DIGEST \
-  --overrides='{"spec":{"nodeName":"<node>","imagePullSecrets":[{"name":"cheese-ecr-pull"}]}}' \
+  --override-type=strategic --overrides='{"spec":{"nodeName":"<node>",
+    "imagePullSecrets":[{"name":"cheese-ecr-pull"}],
+    "securityContext":{"runAsNonRoot":true,"runAsUser":10001,"runAsGroup":10001,"seccompProfile":{"type":"RuntimeDefault"}},
+    "containers":[{"name":"machine-id","securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}}]}}' \
   --command -- python -c "import entrypoint; entrypoint.main()" machine-id
 ```
 
