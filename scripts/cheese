@@ -77,22 +77,22 @@ while [[ $# -gt 0 ]]; do
     update)
       shift 1
       update "$@"
-      exit 0
+      exit $?
       ;;
     update-images)
       shift 1
       update-images "$@"
-      exit 0
+      exit $?
       ;;
     update-scripts)
       shift 1
       update-scripts "$@"
-      exit 0
+      exit $?
       ;;
     update-license)
       shift 1
       update-license "$@"
-      exit 0
+      exit $?
       ;;
     check-license)
       shift 1
@@ -101,80 +101,80 @@ while [[ $# -gt 0 ]]; do
     configure-engine)
       shift 1
       configure-engine "$@"
-      exit 0
+      exit $?
       ;;
     configure-nginx)
       shift 1
       configure-nginx "$@"
-      exit 0
+      exit $?
       ;;
     configure-oauth2)
       shift 1
       configure-oauth2 "$@"
-      exit 0
+      exit $?
       ;;
     setup-supabase)
       shift 1
       setup-supabase "$@"
-      exit 0
+      exit $?
       ;;
     start-supabase)
       shift 1
       start-supabase "$@"
-      exit 0
+      exit $?
       ;;
     stop-supabase)
       shift 1
       stop-supabase "$@"
-      exit 0
+      exit $?
       ;;
     update-env)
       shift 1
       update-env "$@"
-      exit 0
+      exit $?
       ;;
     start-server)
       shift 1
       set -e
       check-license
       start-server "$@"
-      exit 0
+      exit $?
       ;;
     start-inference)
       shift 1
       set -e
       check-license
       start-inference "$@"
-      exit 0
+      exit $?
       ;;
     start-alignment)
       shift 1
       set -e
       check-license
       start-alignment "$@"
-      exit 0
+      exit $?
       ;;
     stop-servers)
       shift 1
       stop-servers "$@"
-      exit 0
+      exit $?
       ;;
     stop-app)
       shift 1
       stop-app "$@"
-      exit 0
+      exit $?
       ;;
     stop)
       shift 1
       stop-main-servers "$@"
-      exit 0
+      exit $?
       ;;
     start-app)
       shift 1
       set -e
       check-license
       start-app "$@"
-      exit 0
+      exit $?
       ;;
     start)
       shift 1
@@ -244,22 +244,22 @@ while [[ $# -gt 0 ]]; do
       set -e
       check-license
       run-inference "$@"
-      exit 0
+      exit $?
       ;;
     generate-license-key)
       shift 1
       generate-license-key "$@"
-      exit 0
+      exit $?
       ;;
     aws-auth)
       shift 1
       aws-auth "$@"
-      exit 0
+      exit $?
       ;;
     configure-dbs)
       shift 1
       configure-dbs "$@"
-      exit 0
+      exit $?
       ;;
     download-dbs)
       shift 1
@@ -269,22 +269,24 @@ while [[ $# -gt 0 ]]; do
     remove-db)
       shift 1
       remove-db "$@"
-      exit 0
+      exit $?
       ;;
     preflight-config)
       shift 1
       preflight-config "$@"
-      exit 0
+      exit $?
       ;;
     doctor)
       shift 1
       doctor "$@"
-      exit 0
+      exit $?
       ;;
     uninstall)
       shift 1
       uninstall-cheese "$@"
-      exit 0
+      # Not `exit 0`: a failed uninstall keeps the configuration and scripts for
+      # a second try, and the caller has to see that it failed.
+      exit $?
       ;;
     -h|--help)
       show_help

@@ -157,8 +157,17 @@ cheese uninstall
 
 Following the prompts, you chose to delete all or either of:
 - cheese environment
-- cheese images
+- cheese images: the Classic images this installation uses, listed before the
+  questions, including the ones `cheese update-images` pulled. They are kept
+  unless you answer `y`. A second Classic installation on the host uses some or
+  all of the same images, on any channel, so answer `y` only on a host with no
+  other CHEESE Classic installation. Older pulls and CHEESE V2 images always
+  stay; the command says how many it left.
 - cheese scripts
+
+If Docker does not answer, an image cannot be removed, or the command cannot read
+this installation's `docker-compose.yml`, `cheese uninstall` exits with an error
+and keeps the configuration and the scripts, so you can run it again.
 
 ## What's under the hood
 

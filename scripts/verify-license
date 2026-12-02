@@ -1,7 +1,16 @@
 #!/bin/bash
 
 # CHEESE_REGISTRY is resolved and exported by cheese-env.sh (dispatcher).
-FULL_IMAGE_NAME="${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/on-prem/cheese/cheese-orchestrator"
+# The tag of the channel this installation tracks, as `cheese update-images`
+# pulled it (mirrors scripts/_compose-env). Without a tag docker pulls :latest,
+# a second copy that `cheese start` never runs on the develop channel.
+if [ -z "${CHEESE_IMAGE_TAG:-}" ]; then
+  case "$(git -C "${REPO_FOLDER:-.}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)" in
+    main|"") CHEESE_IMAGE_TAG="latest"  ;;
+    *)       CHEESE_IMAGE_TAG="develop" ;;
+  esac
+fi
+FULL_IMAGE_NAME="${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/on-prem/cheese/cheese-orchestrator:${CHEESE_IMAGE_TAG}"
 
 CONFIG_FILE="${HOME}/.config/cheese/cheese-env-file.conf"
 
