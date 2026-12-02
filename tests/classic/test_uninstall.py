@@ -204,6 +204,14 @@ class UninstallTest(unittest.TestCase):
         self.assertNotIn("outside this installation", result.stdout)
         self.assert_nothing_else_removed(result)
 
+    def test_cheese_returns_the_exit_status_of_other_commands_too(self):
+        (self.home / ".config" / "cheese" / "cheese-env.sh").touch()
+        env = {"PATH": f"{self.tmp / 'bin'}:{REPO / 'scripts'}:{os.environ['PATH']}", "HOME": str(self.home)}
+        # No engine config in this HOME: remove-db cannot do its work.
+        result = subprocess.run(["bash", str(REPO / "scripts" / "cheese"), "remove-db", "NO-SUCH-DB", "--yes"],
+                                env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_cheese_uninstall_succeeds(self):
         state, result = self.run_uninstall(OWN + OTHER_CLASSIC, [], via_cli=True)
         self.assertEqual(state["images"], OTHER_CLASSIC)
