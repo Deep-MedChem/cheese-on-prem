@@ -4,11 +4,18 @@
 {{- $model := include "cheese.model" . | fromJson -}}
 {{- $la := .Values.licensingAgent -}}
 {{- $stateVol := include "cheese.stateVolumeName" . -}}
+{{- $clusterBound := $p.licence.clusterBound -}}
+{{- $hostId := and .Values.offline.enabled (not $clusterBound) -}}
+{{- $replicas := int $p.replicas -}}
 {{- /* Guards. */ -}}
 {{- if not (has $p.strategy (list "Recreate" "RollingUpdate")) }}{{ fail (printf "platform.strategy %q: use Recreate or RollingUpdate" $p.strategy) }}{{ end -}}
 {{- if not (has $p.cache.type (list "emptyDir" "pvc")) }}{{ fail (printf "platform.cache.type %q: use emptyDir or pvc" $p.cache.type) }}{{ end -}}
 {{- if and (eq $p.cache.type "pvc") (eq $p.strategy "RollingUpdate") -}}
 {{- fail "platform.cache.type=pvc needs platform.strategy=Recreate: two pods cannot share the ReadWriteOnce cache" -}}
+{{- end -}}
+{{- if lt $replicas 1 }}{{ fail (printf "platform.replicas %v: use a whole number, 1 or more" $p.replicas) }}{{ end -}}
+{{- if and (eq $p.cache.type "pvc") (gt $replicas 1) -}}
+{{- fail "platform.cache.type=pvc needs platform.replicas=1: replicas cannot share the ReadWriteOnce cache" -}}
 {{- end -}}
 {{- $memReq := dig "requests" "memory" "" $p.resources -}}
 {{- $memLim := dig "limits" "memory" "" $p.resources -}}
@@ -16,9 +23,15 @@
 {{- fail (printf "platform.resources: memory request (%v) must equal the memory limit (%v), so the pod is the last to be evicted" $memReq $memLim) -}}
 {{- end -}}
 {{- if not (or $la.enabled $p.licence.existingSecret) -}}
-{{- fail "platform needs a licence: set licensingAgent.enabled=true (v1) or platform.licence.existingSecret (offline v0 file)" -}}
+{{- fail "platform needs a licence: set licensingAgent.enabled=true (v1) or platform.licence.existingSecret (offline v0 or v1a file)" -}}
 {{- end -}}
-{{- $reserved := list "ENVIRONMENT" "ONPREM_SEARCH_ONLY" "LOCAL_LIBRARY_MANIFESTS_JSON" "MODEL_ROOT" "MODEL_MANIFEST_SHA256" "RELEASE_PUBLIC_KEY_B64" "CORS_ORIGINS" "DMC_HOST_ID_FILE" "DMC_LICENSE_FILE" "DMC_LICENSE_V1_FILE" "DMC_LICENSE" -}}
+{{- if $clusterBound -}}
+{{- if not $p.licence.existingSecret }}{{ fail "platform.licence.clusterBound needs platform.licence.existingSecret: the Secret holding the cluster licence (v1a) file" }}{{ end -}}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.apiServer.egressTo) -}}
+{{- fail "platform.licence.clusterBound needs networkPolicy.apiServer.egressTo: the kubernetes Service IP and the API server addresses, as ipBlocks (site-install identity prints them; kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes)" -}}
+{{- end -}}
+{{- end -}}
+{{- $reserved := list "ENVIRONMENT" "ONPREM_SEARCH_ONLY" "LOCAL_LIBRARY_MANIFESTS_JSON" "MODEL_ROOT" "MODEL_MANIFEST_SHA256" "RELEASE_PUBLIC_KEY_B64" "CORS_ORIGINS" "DMC_HOST_ID_FILE" "DMC_LICENSE_FILE" "DMC_LICENSE_V1_FILE" "DMC_LICENSE" "KUBERNETES_SERVICE_HOST" "KUBERNETES_SERVICE_PORT" -}}
 {{- range $p.extraEnv }}{{ if has .name $reserved }}{{ fail (printf "platform.extraEnv cannot set %s (part of the release contract)" .name) }}{{ end }}{{ end -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -27,8 +40,7 @@ metadata:
   labels:
     {{- include "cheese.componentLabels" (list $root "platform") | nindent 4 }}
 spec:
-  # One replica: memory per extra replica is not measured yet.
-  replicas: 1
+  replicas: {{ $replicas }}
   revisionHistoryLimit: {{ include "cheese.revisionHistoryLimit" (list $root $p) }}
   strategy:
     {{- if eq $p.strategy "RollingUpdate" }}
@@ -54,7 +66,13 @@ spec:
       {{- with (include "cheese.imagePullSecrets" $root) }}
       {{- . | nindent 6 }}
       {{- end }}
+      {{- if $clusterBound }}
+      # The licence check reads the kube-system UID with this token.
+      serviceAccountName: {{ include "cheese.platformServiceAccountName" $root }}
+      automountServiceAccountToken: true
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
       enableServiceLinks: false
       terminationGracePeriodSeconds: {{ $p.terminationGracePeriodSeconds }}
       securityContext:
@@ -156,7 +174,7 @@ spec:
               value: {{ $model.manifest_sha256 | quote }}
             - name: RELEASE_PUBLIC_KEY_B64
               value: {{ include "cheese.releasePublicKey" $root | quote }}
-            {{- if $root.Values.offline.enabled }}
+            {{- if $hostId }}
             - name: DMC_HOST_ID_FILE
               value: /licenses/host-id
             {{- end }}
@@ -190,7 +208,7 @@ spec:
               mountPath: {{ printf "%s/models" $mount | quote }}
               subPath: models
               readOnly: true
-            {{- if $root.Values.offline.enabled }}
+            {{- if $hostId }}
             - name: host-id
               mountPath: /licenses/host-id
               readOnly: true
@@ -213,7 +231,7 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
-        {{- if $root.Values.offline.enabled }}
+        {{- if $hostId }}
         - name: host-id
           hostPath: {path: /etc/machine-id, type: File}
         {{- end }}

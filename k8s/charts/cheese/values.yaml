@@ -38,7 +38,8 @@ onprem:
 offline:
   enabled: false
   identityProbe: false                     # Job templates: helm template --show-only, docs/airgap.md
-  importMedia: ""                          # extracted core bundle on the licensed node
+  importMedia: ""                          # extracted core bundle, a folder on importNode
+  importNode: ""                           # node holding importMedia; "" → the licensed node (platform.nodeSelector)
   trustedDigest: ""                        # sha256 of its SHA256SUMS
 
 # --- Volumes -----------------------------------------------------------------
@@ -80,10 +81,25 @@ platform:
   # data-signing key sha256 when the release names one.
   releasePublicKeyB64: "MCowBQYDK2VwAyEADXA5YNH+a9KBthh5Twaczt3d5EwkmIICSGSbqXE0Agg="
 
-  # Licence. One of: licensingAgent.enabled (v1), or an offline v0 file here.
+  # Licence. One of: licensingAgent.enabled (v1), or an offline file here: v0 (one
+  # node, pin it with nodeSelector) or, with clusterBound, v1a (the whole cluster).
   licence:
-    existingSecret: ""                     # Secret with the v0 licence file
+    existingSecret: ""                     # Secret with the offline licence file
     key: license.json                      # key inside that Secret
+    clusterBound: false                    # v1a: the API reads the kube-system UID (serviceAccount, rbac, networkPolicy.apiServer)
+
+  # With licence.clusterBound only: the API's identity for that one read.
+  serviceAccount:
+    create: true
+    name: ""                               # "" → cheese-platform
+    annotations: {}
+  rbac:
+    create: true
+    scope: namespace                       # namespace (Role in kube-system) | cluster
+
+  # Each replica loads every library: memory per replica = platform.resources.
+  # Across nodes, the data claim must be readable on each (ReadWriteMany/ReadOnlyMany).
+  replicas: 1
 
   # Recreate: the old pod stops first (downtime = warm-up). RollingUpdate: no
   # downtime, needs memory for two pods on the node.
@@ -317,7 +333,8 @@ licensingAgent:
   affinity: {}
 
 # =============================================================================
-# networkPolicy: platform has no egress; the UI reaches only platform and DNS
+# networkPolicy: platform has no egress (cluster licence: the Kubernetes API only);
+# the UI reaches only platform and DNS
 # =============================================================================
 # Enforced only by a CNI that implements NetworkPolicy (Calico, Cilium, EKS VPC
 # CNI with network policy on). Otherwise ignored silently.
@@ -335,6 +352,11 @@ networkPolicy:
         matchLabels: { k8s-app: kube-dns }
   licensingAgent:
     egressTo: [{ ipBlock: { cidr: 0.0.0.0/0 } }]   # licensing server + Kubernetes API
+    egressPorts: [443, 6443]
+  # The API's only egress, with platform.licence.clusterBound. Required then: the
+  # kubernetes Service IP and the API server addresses (site-install identity prints them).
+  apiServer:
+    egressTo: []                           # [{ ipBlock: { cidr: 10.96.0.1/32 } }, …]
     egressPorts: [443, 6443]
   releaseSync:
     egressTo: [{ ipBlock: { cidr: 0.0.0.0/0 } }]   # S3 / STS

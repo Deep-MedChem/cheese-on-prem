@@ -1,4 +1,5 @@
 {{- if and .Values.offline.enabled .Values.offline.identityProbe -}}
+{{- if .Values.platform.licence.clusterBound }}{{ fail "with platform.licence.clusterBound the licence request is the cluster ID: kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'" }}{{ end -}}
 # Render separately before installation; only the backend's bootstrap command runs.
 apiVersion: batch/v1
 kind: Job

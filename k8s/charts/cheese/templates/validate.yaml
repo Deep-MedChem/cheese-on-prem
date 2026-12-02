@@ -19,7 +19,7 @@
 {{- if not (include "cheese.isRelease" .) }}{{ fail "offline install requires a packaged release.yaml" }}{{ end }}
 {{- if or .Values.releaseSync.enabled .Values.licensingAgent.enabled (not .Values.networkPolicy.enabled) }}{{ fail "offline install requires releaseSync and licensingAgent off and networkPolicy on" }}{{ end }}
 {{- if not (and .Values.data.existingClaim .Values.platform.licence.existingSecret) }}{{ fail "offline install needs the pre-populated data PVC and offline licence Secret" }}{{ end }}
-{{- if not (index .Values.platform.nodeSelector "kubernetes.io/hostname") }}{{ fail "offline licence requires platform.nodeSelector with the licensed kubernetes.io/hostname" }}{{ end }}
+{{- if not (or .Values.platform.licence.clusterBound (index .Values.platform.nodeSelector "kubernetes.io/hostname")) }}{{ fail "offline licence requires platform.nodeSelector with the licensed kubernetes.io/hostname, or platform.licence.clusterBound=true with a cluster licence" }}{{ end }}
 {{- if not .Values.onprem.registry }}{{ fail "offline install requires onprem.registry set to the site mirror" }}{{ end }}
 {{- $rel := include "cheese.release" . | fromYaml }}
 {{- range $component, $img := dict "dmc-platform-backend" .Values.platform.image "cheese-search-ui" .Values.platformUi.image }}

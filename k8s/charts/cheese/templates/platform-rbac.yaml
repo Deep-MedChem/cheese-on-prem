@@ -1,0 +1,23 @@
+{{- if .Values.platform.licence.clusterBound -}}
+{{- /*
+API identity with a cluster licence (v1a). Its only permission: `get` the
+kube-system Namespace, whose UID the licence names. rbac.create=false: wire it yourself.
+*/ -}}
+{{- $p := .Values.platform -}}
+{{- $saName := include "cheese.platformServiceAccountName" . -}}
+{{- if $p.serviceAccount.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $saName }}
+  labels:
+    {{- include "cheese.componentLabels" (list . "platform") | nindent 4 }}
+  {{- with $p.serviceAccount.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- if $p.rbac.create }}
+{{- include "cheese.kubeSystemReader" (dict "root" . "key" "platform" "component" "platform" "name" (printf "%s-platform-cluster-id" .Release.Name) "sa" $saName "rbac" $p.rbac) }}
+{{- end }}
+{{- end }}

@@ -1,9 +1,10 @@
 # Install CHEESE on a disconnected cluster
 
-The search API runs on one node, which the licence is bound to. Nodes pull only from your
-registry, and no CHEESE pod needs the internet.
+The licence is a file. A machine licence binds the search API to one node; a
+[cluster licence](#cluster-licence) lets it run on any node of the cluster. Nodes pull only from
+your registry, and no CHEESE pod needs the internet.
 
-DeepMedChem supplies the selected library and model media, two private OCI image layouts, and a Kubernetes kit. One customer handoff item holds the transfer location, database releases, independent checksums for the kit, chart, release file and core manifest, and the node-bound licence when issued. Your Artifactory credentials and cluster credentials stay with your team.
+DeepMedChem supplies the selected library and model media, two private OCI image layouts, and a Kubernetes kit. One customer handoff item holds the transfer location, database releases, independent checksums for the kit, chart, release file and core manifest, and the licence file when issued. Your Artifactory credentials and cluster credentials stay with your team.
 
 | Host | Needs |
 |---|---|
@@ -15,9 +16,9 @@ site host's Python: `pip download --only-binary=:all: --no-deps pyyaml -d wheels
 connected host, then `python3 -m venv ~/cheese-venv && . ~/cheese-venv/bin/activate` and
 `pip install --no-index wheels/*.whl` on the site host.
 
-The namespace must admit `hostPath` volumes: the API mounts the node's `/etc/machine-id`
-read-only, and the import Job the media folder. Pod Security `baseline` and `restricted`
-refuse both. Have the cluster administrator approve narrowly scoped access for the designated worker and paths. The application containers themselves run unprivileged. The host-mounted import Job is optional when storage administrators can populate the PVC directly.
+The namespace must admit `hostPath` volumes: with a machine licence the API mounts the node's
+`/etc/machine-id` read-only, and the import Job mounts the media folder. Pod Security `baseline` and `restricted`
+refuse both. With a cluster licence the API mounts nothing from the host. Have the cluster administrator approve narrowly scoped access for the designated worker and paths. The application containers themselves run unprivileged. The host-mounted import Job is optional when storage administrators can populate the PVC directly.
 
 ## 1. Check the package and write your values
 
@@ -25,7 +26,7 @@ refuse both. Have the cluster administrator approve narrowly scoped access for t
 echo "<package sha256>  cheese-k8s-2026.12.0.tar.gz" | sha256sum -c -
 tar -xzf cheese-k8s-2026.12.0.tar.gz && cd cheese-k8s-2026.12.0 && sha256sum -c --quiet SHA256SUMS
 kubectl get nodes -L kubernetes.io/hostname
-cp site.example.yaml site.yaml                # registry, licensed node, libraries
+cp site.example.yaml site.yaml                # registry, licensed node (or cluster licence), libraries
 CHART=(cheese cheese-2026.12.0.tgz -n cheese -f values-offline.yaml -f site.yaml)
 KUBE_VERSION=$(kubectl version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')
 helm template "${CHART[@]}" --kube-version "$KUBE_VERSION" > rendered.yaml   # the data pins the import reads
@@ -78,7 +79,8 @@ cp data-pvc.example.yaml data-pvc.yaml        # edit storageClassName and size b
 kubectl -n cheese apply -f data-pvc.yaml      # your edited data-pvc.example.yaml
 ```
 
-The volume must be readable on the licensed node. Its layout, also used by Docker installs, is
+The volume must be readable on the licensed node; with a cluster licence, on every node the API may
+run on. Its layout, also used by Docker installs, is
 `releases/<database_id>/<release_id>/` and `models/<manifest sha256>/`.
 
 ## 4. Import the data
@@ -86,7 +88,8 @@ The volume must be readable on the licensed node. Its layout, also used by Docke
 Extract the core bundle, or just `SHA256SUMS`, `payload/models` and the `payload/releases`
 folders you selected. Nothing on the media is executed.
 
-**With a Job**, when the bundle is in a folder on the licensed node (here `/srv/cheese-core`):
+**With a Job**, when the bundle is in a folder on the licensed node (here `/srv/cheese-core`). With a
+cluster licence, name that node in `site.yaml` as `offline.importNode`:
 
 ```bash
 kubectl -n cheese create configmap cheese-import --from-file=import-offline-data \
@@ -119,7 +122,9 @@ Run imports for one volume from one host at a time: the lock on the volume root 
 Jobs and host runs on that host, not necessarily between NFS clients. Links below the volume
 root are refused, so `releases`, `models` and the folders in them must be real directories.
 
-## 5. License the node
+## 5. Licence
+
+### Machine licence
 
 ```bash
 JOB=$(helm template "${CHART[@]}" --kube-version "$KUBE_VERSION" --set offline.identityProbe=true \
@@ -140,13 +145,63 @@ kubectl -n cheese create secret generic cheese-offline-license \
 libraries load. A replaced or reinstalled node has a new identity: change `nodeSelector` in
 `site.yaml`, render, repeat this step and run `helm upgrade`.
 
+### Cluster licence
+
+One file for the whole cluster: the API runs on any node, and `platform.replicas` may be more
+than 1. The file is bound to the UID of the `kube-system` namespace and runs for a fixed term,
+usually a year. Send DeepMedChem the cluster ID:
+
+```bash
+kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'
+```
+
+The API checks that ID through the Kubernetes API when it starts and once a day. It must reach the
+API at start. If a later check cannot reach it, the API keeps serving for up to 7 days and
+retries hourly. List the API's addresses for the NetworkPolicy:
+
+```bash
+kubectl -n default get service kubernetes -o jsonpath='{.spec.clusterIP}{"\n"}'
+kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes \
+  -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]}{"\n"}{end}'
+```
+
+List both kinds: many network plugins see the API server's own address and port (often 6443),
+not the Service address. In `site.yaml`, without the `nodeSelector` of the machine licence:
+
+```yaml
+platform:
+  licence: { clusterBound: true }
+networkPolicy:
+  apiServer:
+    egressTo:                       # the addresses above, one /32 each
+      - ipBlock: { cidr: 10.96.0.1/32 }
+      - ipBlock: { cidr: 172.18.0.2/32 }
+    # egressPorts: [443, 6443]      # the default; add the API server's port if it differs
+offline:
+  importNode: node-1                # for the import Job (step 4): the node holding the media
+```
+
+What the chart adds: a ServiceAccount `cheese-platform` whose token is mounted in the API pod, and a Role in
+`kube-system` that allows only `get` on the `kube-system` Namespace. If you may not create Roles
+there, set `platform.rbac.scope: cluster` for a ClusterRole with the same single rule, or
+`platform.rbac.create: false` and grant it yourself. The API gets egress to `egressTo` only. With
+Cilium, an `ipBlock` does not match the API server: add a CiliumNetworkPolicy for the API pods
+with `toEntities: [kube-apiserver]`.
+
+Store the file as for a machine licence (same Secret and key). **Renewal:** the same, with the
+new file; the API log warns 30 days before the file ends. A rebuilt cluster has a new ID and
+needs a new file. A cluster restored from an etcd backup keeps its ID.
+
+Several replicas on different nodes each need the memory in `platform.resources`, and the data
+volume must be readable on all of those nodes (`ReadWriteMany` or `ReadOnlyMany`).
+
 ## 6. Install and verify
 
 ```bash
 helm install "${CHART[@]}" --wait --timeout 2h
 kubectl -n cheese rollout status deploy/cheese-platform --timeout=2h
 kubectl -n cheese exec deploy/cheese-platform -c platform -- \
-  python -c "import entrypoint; entrypoint.main()" verify-license   # ✅ Valid license (offline license file, …); fails otherwise
+  python -c "import entrypoint; entrypoint.main()" verify-license   # ✅ Valid license (offline license file, … / offline cluster license (v1a), …); fails otherwise
 kubectl -n cheese port-forward svc/cheese-platform-ui 3000:3000 &   # http://127.0.0.1:3000
 ./verify-site http://127.0.0.1:3000 mcule-aa-in-stock=2026-08-01.2 vast-2026-h2=2026-h2.3   # your libraries
 # Expect a timeout or refusal; use a test endpoint known to be reachable from an unrestricted control pod.
@@ -154,7 +209,7 @@ kubectl -n cheese exec deploy/cheese-platform -c platform -- python -c \
   "import socket; socket.create_connection(('<site-test-endpoint-IP>', 443), 4)"
 ```
 
-The API has no egress. The UI reaches the API and cluster DNS; configure cluster DNS not to
+The API has no egress; with a cluster licence, only the Kubernetes API. The UI reaches the API and cluster DNS; configure cluster DNS not to
 forward outside the site if your policy requires it. To publish the UI, create a TLS Secret
 (`kubectl -n cheese create secret tls cheese-tls --cert=… --key=…`) and set in `site.yaml`:
 

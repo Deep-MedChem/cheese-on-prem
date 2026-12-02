@@ -1,7 +1,8 @@
 {{- $np := .Values.networkPolicy -}}
 {{- if $np.enabled -}}
 {{- $root := . -}}
-# platform: reachable from the UI (and the ingress controller when its ingress is on); no egress.
+# platform: reachable from the UI (and the ingress controller when its ingress is on);
+# no egress, or only the Kubernetes API with a cluster licence.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -23,7 +24,17 @@ spec:
         {{- if .Values.platform.ingress.enabled }}
         {{- toYaml $np.ingressFrom | nindent 8 }}
         {{- end }}
+  {{- if .Values.platform.licence.clusterBound }}
+  egress:
+    - ports:
+        {{- range $np.apiServer.egressPorts }}
+        - { port: {{ . }}, protocol: TCP }
+        {{- end }}
+      to:
+        {{- toYaml $np.apiServer.egressTo | nindent 8 }}
+  {{- else }}
   egress: []
+  {{- end }}
 {{- if .Values.platformUi.enabled }}
 ---
 # platformUi: reachable from the ingress controller; reaches only platform and DNS.

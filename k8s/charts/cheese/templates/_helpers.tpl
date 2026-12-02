@@ -151,3 +151,56 @@ Pass (list $root $podAnnotations $existingSecret "/<secret template>.yaml").
 {{- end -}}
 {{- $d -}}
 {{- end -}}
+
+{{/* --- kube-system reader (licence agent; platform with a cluster licence) -- */}}
+
+{{- define "cheese.platformServiceAccountName" -}}
+{{- $sa := .Values.platform.serviceAccount -}}
+{{- if $sa.name }}{{ $sa.name }}{{ else }}cheese-platform{{ end -}}
+{{- end -}}
+
+{{/*
+`get` on the kube-system Namespace only. scope namespace = Role in kube-system;
+cluster = ClusterRole narrowed by resourceNames.
+dict: root, key (values path), component, name, sa, rbac.
+*/}}
+{{- define "cheese.kubeSystemReader" -}}
+{{- $root := .root -}}
+{{- if not (has .rbac.scope (list "namespace" "cluster")) -}}
+{{- fail (printf "%s.rbac.scope %q is not supported (use 'namespace' or 'cluster')" .key .rbac.scope) -}}
+{{- end -}}
+{{- $kind := ternary "Role" "ClusterRole" (eq .rbac.scope "namespace") }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $kind }}
+metadata:
+  name: {{ .name }}
+  {{- if eq $kind "Role" }}
+  namespace: kube-system
+  {{- end }}
+  labels:
+    {{- include "cheese.componentLabels" (list $root .component) | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    resourceNames: ["kube-system"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $kind }}Binding
+metadata:
+  name: {{ .name }}
+  {{- if eq $kind "Role" }}
+  namespace: kube-system
+  {{- end }}
+  labels:
+    {{- include "cheese.componentLabels" (list $root .component) | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: {{ $kind }}
+  name: {{ .name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .sa }}
+    namespace: {{ $root.Release.Namespace }}
+{{- end -}}

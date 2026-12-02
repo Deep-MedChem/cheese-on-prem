@@ -61,6 +61,16 @@ render released-options "$work/rel" "${minimal[@]}" \
   --set platform.strategy=Recreate --set releaseSync.roleArn= --set releaseSync.endpointUrl=https://s3.mirror.test
 render quickstart "$work/dev" -f "$chart_src/values-quickstart.yaml"
 render released-prefix "$work/rel" "${minimal[@]}" --set releaseSync.prefix=/mirror/v2/
+# Cluster licence (v1a): own service account, read of kube-system only, egress to the API only.
+api_egress=(--set 'networkPolicy.apiServer.egressTo[0].ipBlock.cidr=10.96.0.1/32'
+  --set 'networkPolicy.apiServer.egressTo[1].ipBlock.cidr=172.18.0.2/32')
+cluster=(--set licensingAgent.enabled=false --set platform.licence.existingSecret=cheese-licence
+  --set platform.licence.clusterBound=true "${api_egress[@]}")
+render released-cluster "$work/rel" "${minimal[@]}" "${cluster[@]}" --set platform.replicas=2
+render released-cluster-scope "$work/rel" "${minimal[@]}" "${cluster[@]}" --set platform.rbac.scope=cluster
+render released-cluster-no-policy "$work/rel" "${minimal[@]}" "${cluster[@]}" --set networkPolicy.enabled=false \
+  --set networkPolicy.apiServer.egressTo=null
+render cluster-rbac "$work/rel" "${minimal[@]}" "${cluster[@]}" --show-only templates/platform-rbac.yaml
 # The README's site-values example (Install, 2. Your values), placeholders filled in.
 agent_digest="sha256:$(printf 'a%.0s' $(seq 64))"
 awk '/^# my-site.yaml$/{f=1} f&&/^```$/{exit} f' "$here/../README.md" \
@@ -69,7 +79,8 @@ render readme-site "$work/rel" -f "$chart_src/values-minimal.yaml" -f "$work/rea
 if grep -q "dmch-licensing-agent@$agent_digest" "$work/readme-site.yaml" && grep -q 'ingressClassName: nginx' "$work/readme-site.yaml"; then
   pass "readme site values applied"; else bad "readme site values applied"; fi
 
-for name in released-minimal released-upgrade released-defaults released-options quickstart readme-site; do
+for name in released-minimal released-upgrade released-defaults released-options quickstart readme-site \
+  released-cluster released-cluster-scope released-cluster-no-policy; do
   if $KUBECONFORM -strict -summary -kubernetes-version "$KUBE_VERSION" <"$work/$name.yaml" >"$work/kc.out" 2>&1; then
     pass "kubeconform $name"
   else
@@ -78,7 +89,7 @@ for name in released-minimal released-upgrade released-defaults released-options
 done
 
 # Released renders pull the backend and UI by digest only.
-for name in released-minimal released-defaults released-options; do
+for name in released-minimal released-defaults released-options released-cluster; do
   refs="$(grep -E '^\s+image: ' "$work/$name.yaml" | grep -E 'dmc-platform-backend|cheese-search-ui' | sort -u)"
   if [ -n "$refs" ] && ! grep -vqE '@sha256:[0-9a-f]{64}"?$' <<<"$refs"; then pass "digests $name"; else bad "digests $name: $refs"; fi
 done
@@ -98,6 +109,18 @@ keys="$(sync_keys released-prefix)"
 if grep -qx "mirror/v2/$lib_key" <<<"$keys" && grep -qx "mirror/v2/$model_key" <<<"$keys" \
   && ! grep -qE '^/|//' <<<"$keys"; then pass "sync keys under prefix"; else bad "sync keys under prefix: $keys"; fi
 if grep -A3 'resources:' "$work/released-defaults.yaml" | grep -q 'memory: 32Gi'; then pass "platform memory default 32Gi"; else bad "platform memory default"; fi
+r="$work/cluster-rbac.yaml"
+if [ "$(grep -c 'verbs:' "$r")" = 1 ] && grep -q 'verbs: \["get"\]' "$r" && grep -q 'resourceNames: \["kube-system"\]' "$r" \
+  && grep -q 'resources: \["namespaces"\]' "$r" && grep -q 'namespace: kube-system' "$r" \
+  && grep -q 'name: cheese-platform$' "$r"; then pass "cluster rbac: get kube-system only"; else bad "cluster rbac: $(cat "$r")"; fi
+if grep -q 'kind: ClusterRole$' "$work/released-cluster-scope.yaml" && grep -q 'name: cheese-platform-cluster-id' "$work/released-cluster-scope.yaml"; then
+  pass "cluster rbac scope cluster"; else bad "cluster rbac scope cluster"; fi
+r="$work/released-cluster.yaml"
+if grep -q 'serviceAccountName: cheese-platform$' "$r" && grep -q 'automountServiceAccountToken: true' "$r" \
+  && grep -q 'replicas: 2' "$r" && grep -q 'cidr: 10.96.0.1/32' "$r" && grep -q 'cidr: 172.18.0.2/32' "$r"; then
+  pass "cluster licence wiring"; else bad "cluster licence wiring"; fi
+if grep -qE 'cheese-platform-cluster-id|serviceAccountName: cheese-platform$' "$work/released-minimal.yaml"; then
+  bad "no platform token without a cluster licence"; else pass "no platform token without a cluster licence"; fi
 
 # Guards.
 expect_fail no-image "no image" "$work/dev" -f "$chart_src/values-quickstart.yaml" --set platform.image.tag=
@@ -126,6 +149,16 @@ expect_fail sync-endpoint "releaseSync.endpointUrl" "$work/rel" "${minimal[@]}" 
 expect_fail hostpath-rwx "on a hostPath PV" "$work/dev" -f "$chart_src/values-quickstart.yaml" \
   --set deployment.storage.accessMode=ReadWriteMany
 expect_fail kube-version "kubeVersion" "$work/rel" "${minimal[@]}" --kube-version 1.27.9
+expect_fail cluster-no-secret "the Secret holding the cluster licence" "$work/rel" "${minimal[@]}" \
+  --set platform.licence.clusterBound=true "${api_egress[@]}"
+expect_fail cluster-no-egress "needs networkPolicy.apiServer.egressTo" "$work/rel" "${minimal[@]}" \
+  --set licensingAgent.enabled=false --set platform.licence.existingSecret=x --set platform.licence.clusterBound=true
+expect_fail cluster-rbac-scope "platform.rbac.scope" "$work/rel" "${minimal[@]}" "${cluster[@]}" --set platform.rbac.scope=all
+expect_fail replicas "use a whole number, 1 or more" "$work/rel" "${minimal[@]}" --set platform.replicas=0
+expect_fail cache-pvc-replicas "needs platform.replicas=1" "$work/rel" "${minimal[@]}" \
+  --set platform.cache.type=pvc --set platform.replicas=2
+expect_fail reserved-kube-env "release contract" "$work/rel" "${minimal[@]}" \
+  --set 'platform.extraEnv[0].name=KUBERNETES_SERVICE_HOST' --set 'platform.extraEnv[0].value=10.0.0.1'
 
 cp -R "$work/rel" "$work/rel-v"
 sed -i 's/^version: .*/version: 2026.12.1/' "$work/rel-v/Chart.yaml"
@@ -146,7 +179,13 @@ render offline "$off_chart" "${offline[@]}"
 render offline-identity "$off_chart" "${offline[@]}" --set offline.identityProbe=true --show-only templates/offline-identity.yaml
 render offline-import "$off_chart" "${offline[@]}" --set offline.importMedia=/srv/core --set offline.trustedDigest=$digest \
   --show-only templates/offline-import.yaml
-for name in offline offline-identity offline-import; do
+# Cluster licence offline: no node pin, no host mounts; the import Job goes to importNode.
+grep -vE 'nodeSelector:|kubernetes.io/hostname' "$work/pkg/site.example.yaml" >"$work/site-cluster.yaml"
+offline_cluster=(-f "$work/pkg/values-offline.yaml" -f "$work/site-cluster.yaml" --set platform.licence.clusterBound=true "${api_egress[@]}")
+render offline-cluster "$off_chart" "${offline_cluster[@]}"
+render offline-cluster-import "$off_chart" "${offline_cluster[@]}" --set offline.importNode=node-7 \
+  --set offline.importMedia=/srv/core --set offline.trustedDigest=$digest --show-only templates/offline-import.yaml
+for name in offline offline-identity offline-import offline-cluster offline-cluster-import; do
   if $KUBECONFORM -strict -summary -kubernetes-version "$KUBE_VERSION" <"$work/$name.yaml" >"$work/kc.out" 2>&1; then
     pass "kubeconform $name"; else bad "kubeconform $name: $(cat "$work/kc.out")"; fi
   if grep -E '^ +image:' "$work/$name.yaml" | grep -qvE 'image: "registry\.example\.com/cheese/on-prem/cheese/[a-z-]+@sha256:[0-9a-f]{64}"$'; then
@@ -154,6 +193,10 @@ for name in offline offline-identity offline-import; do
 done
 if grep -qE 'kind: (Job|Ingress|PersistentVolume)' "$work/offline.yaml"; then bad "offline has no job, ingress or PV"; else pass "offline has no job, ingress or PV"; fi
 if grep -q 'path: /etc/machine-id' "$work/offline.yaml" && grep -q 'egress: \[\]' "$work/offline.yaml"; then pass "offline identity and egress"; else bad "offline identity and egress"; fi
+r="$work/offline-cluster.yaml"
+if ! grep -qE 'hostPath|DMC_HOST_ID_FILE|kubernetes.io/hostname' "$r" && grep -q 'automountServiceAccountToken: true' "$r" \
+  && grep -q 'cidr: 172.18.0.2/32' "$r"; then pass "offline cluster: no host mounts or pin"; else bad "offline cluster: no host mounts or pin"; fi
+if grep -q 'kubernetes.io/hostname: "node-7"' "$work/offline-cluster-import.yaml"; then pass "import on importNode"; else bad "import on importNode"; fi
 # The importer reads the real render: it must get past the pins to the (absent) media.
 mkdir "$work/vol"
 out="$(python3 -I "$here/../scripts/import-offline-data" --rendered "$work/offline.yaml" --media "$work/none" --data "$work/vol" --trusted-digest $digest 2>&1 || true)"
@@ -165,6 +208,10 @@ expect_fail offline-registry "site mirror" "$off_chart" "${offline[@]}" --set on
 expect_fail offline-image-digest "release digests" "$off_chart" "${offline[@]}" --set platform.image.digest=$digest
 expect_fail offline-dev-chart "packaged release.yaml" "$work/dev" "${offline[@]}"
 expect_fail offline-digest "trustedDigest" "$off_chart" "${offline[@]}" --set offline.importMedia=/srv/core
+expect_fail offline-cluster-identity "the licence request is the cluster ID" "$off_chart" "${offline_cluster[@]}" \
+  --set offline.identityProbe=true
+expect_fail offline-cluster-import-node "needs offline.importNode" "$off_chart" "${offline_cluster[@]}" \
+  --set offline.importMedia=/srv/core --set offline.trustedDigest=$digest
 
 if [ "$failed" != 0 ]; then echo "chart checks FAILED" >&2; exit 1; fi
 echo "all chart checks passed"
