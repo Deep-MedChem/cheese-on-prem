@@ -50,6 +50,18 @@ read-only at `/licenses/agent`, so each daily rewrite is visible without a resta
 | `Role` + `RoleBinding` `<release>-licensing-agent-fingerprint` | `kube-system` | the one API permission below |
 | `NetworkPolicy/dmch-licensing-agent` | release | egress: HTTPS (443, 6443) and DNS only |
 
+### What the agent sends
+
+The agent connects to `https://licensing.deepmedchem.com` by default. Activation presents the licence key
+and sends the installation fingerprint, its type, the platform, agent pod hostname and configured app version.
+Renewal presents the key and activation ID and sends the fingerprint. With `licensingAgent.usageCountersPath`
+left empty (the default), its usage object is empty.
+
+Keep that path empty for licence-only connectivity. The optional path forwards the site's JSON as provided.
+For usage counts or diagnostics, use the [local reviewable report](support.md).
+The chart's default NetworkPolicy allows outbound TCP 443 and 6443 by address range. Use site egress controls
+to allow the licensing service and the internal Kubernetes API when approval names specific destinations.
+
 ### One licence per cluster
 
 The fingerprint is the UID of the `kube-system` namespace. It never changes, so
