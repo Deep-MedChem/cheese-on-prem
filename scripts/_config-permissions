@@ -1,0 +1,21 @@
+#!/bin/bash
+# Sourced by install-cheese.sh and update-scripts.
+#
+# set_config_permissions DIR — permissions for ~/.config/cheese.
+#
+# The containers read this directory, some as another user, so the ordinary
+# files stay readable by everyone. They are writable by the owner only, and a
+# file its owner made private (`cheese aws-auth` writes the AWS key 0600) is
+# never opened up. This replaces `chmod -R 777`, which made the stored AWS key
+# readable and writable by every user of the host on each install and update.
+set_config_permissions() {
+  local dir="$1"
+  [ -d "$dir" ] || return 0
+  chmod u+rwx,go-w "$dir"
+  # Only what group or others can already reach: 0600 and 0700 entries are skipped.
+  find "$dir" -mindepth 1 \( -perm -040 -o -perm -020 -o -perm -010 -o -perm -004 -o -perm -002 -o -perm -001 \) \
+    -exec chmod u+rwX,go+rX,go-w {} +
+  # Repair a key that an earlier install or update opened up.
+  [ -f "$dir/aws-credentials.conf" ] && chmod 600 "$dir/aws-credentials.conf"
+  return 0
+}

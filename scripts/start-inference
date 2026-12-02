@@ -42,7 +42,7 @@ end=$((SECONDS+120))
 while [ $SECONDS -lt $end ]; do
   status=$(docker inspect -f '{{.State.Health.Status}}' cheese-inference 2>/dev/null || echo "missing")
   if [ "$status" = "healthy" ]; then
-    echo "Inference service is available at http://${IP:-localhost}:${INFERENCE_HOST_PORT:-8005}"
+    echo "Inference service is available at $(published_url cheese-inference "${INFERENCE_INTERNAL_PORT:-8000}")"
     echo "Network alias on cheese-network: cheese-inference"
     exit 0
   fi

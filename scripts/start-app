@@ -42,4 +42,6 @@ $COMPOSE_CMD up -d ui
 
 # Best-effort readiness probe; the UI is up almost immediately once the API is.
 sleep 3
-echo "CHEESE UI is available at http://${IP:-localhost}:${UI_HOST_PORT:-3001}"
+url=$(published_url cheese-ui "${UI_INTERNAL_PORT:-3001}")
+echo "CHEESE UI is available at $url"
+local_only_note "$url"

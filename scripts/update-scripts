@@ -37,4 +37,5 @@ fi
 
 cp "${REPO_FOLDER}/install/cheese-env.sh" ${HOME}/.config/cheese
 
-chmod -R 777 ${HOME}/.config/cheese
+source "${REPO_FOLDER}/scripts/_config-permissions"
+set_config_permissions "${HOME}/.config/cheese"

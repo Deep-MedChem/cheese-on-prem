@@ -227,10 +227,24 @@ while [[ $# -gt 0 ]]; do
       echo "UI is up. ESP-charge + alignment services are starting in the background"
       echo "(logs: ${HOME}/.cache/cheese/{inference,alignment}.log); those features"
       echo "appear automatically once ready — no restart needed."
-      ( start-inference >>"${HOME}/.cache/cheese/inference.log" 2>&1 \
-          || echo "(inference service failed to start; ESP charge feature will be hidden)" ) &
-      ( start-alignment >>"${HOME}/.cache/cheese/alignment.log" 2>&1 \
-          || echo "(alignment service failed to start; conformer alignment feature will be hidden)" ) &
+      # Detached from the terminal: as plain background jobs they were killed when
+      # it closed right after `cheese start` (an ssh one-liner, a closed window),
+      # before either container existed. The hangup signal is ignored HERE, before
+      # the jobs are forked, so they inherit that: a job that only detaches itself
+      # can still be killed in the moment between its fork and its setsid.
+      trap '' HUP
+      start_detached() {
+        local log="$1" failed="$2"; shift 2
+        if command -v setsid >/dev/null 2>&1; then
+          setsid bash -c '"$@" || echo "$0"' "$failed" "$@" >>"$log" 2>&1 </dev/null &
+        else
+          bash -c '"$@" || echo "$0"' "$failed" "$@" >>"$log" 2>&1 </dev/null &
+        fi
+      }
+      start_detached "${HOME}/.cache/cheese/inference.log" \
+        "(inference service failed to start; ESP charge feature will be hidden)" start-inference
+      start_detached "${HOME}/.cache/cheese/alignment.log" \
+        "(alignment service failed to start; conformer alignment feature will be hidden)" start-alignment
 
       if [ "$NGINX" = "true" ] ; then
       start-oauth2

@@ -42,7 +42,7 @@ end=$((SECONDS+180))
 while [ $SECONDS -lt $end ]; do
   status=$(docker inspect -f '{{.State.Health.Status}}' cheese-alignment 2>/dev/null || echo "missing")
   if [ "$status" = "healthy" ]; then
-    echo "Alignment service is available at http://${IP:-localhost}:${ALIGNMENT_HOST_PORT:-8006}"
+    echo "Alignment service is available at $(published_url cheese-alignment "${ALIGNMENT_INTERNAL_PORT:-8001}")"
     echo "Network alias on cheese-network: cheese-alignment-app"
     exit 0
   fi

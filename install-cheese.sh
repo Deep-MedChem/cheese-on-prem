@@ -25,6 +25,37 @@ check_dependency() {
 check_dependency docker "Docker" "./install/install-docker.sh"
 check_dependency aws "the AWS CLI v2" "./install/install-aws-cli.sh"
 
+# Docker being installed is not enough: every `cheese` command runs it as this
+# user. A fresh Docker install leaves the socket to root and the `docker` group,
+# so the first `cheese update-images` fails with "permission denied". Say so
+# here. Joining the group is offered, not done: its members control the daemon,
+# which is root on this host.
+check_docker_access() {
+  command -v docker >/dev/null 2>&1 || return 0
+  docker ps >/dev/null 2>&1 && return 0
+  echo
+  echo "WARNING: Docker is installed, but user '$(id -un)' cannot use it ('docker ps' fails)."
+  if id -nG | tr ' ' '\n' | grep -qx docker; then
+    echo "  You are in the 'docker' group, but this session started before that."
+    echo "  Log out and back in, then check with 'docker ps'."
+  elif getent group docker >/dev/null 2>&1; then
+    echo "  CHEESE runs Docker as this user. The usual way is the 'docker' group."
+    echo "  Its members have root-level access to this host, so this is your decision."
+    read -r -p "  Add '$(id -un)' to the 'docker' group now (uses sudo)? [y/N] " ans
+    case "${ans:-N}" in
+      [Yy]*) if sudo usermod -aG docker "$(id -un)"; then
+               echo "  Added. Log out and back in, then check with 'docker ps' before 'cheese update-images'."
+             else
+               echo "  That failed. Ask an administrator, or see https://docs.docker.com/engine/install/linux-postinstall/"
+             fi ;;
+      *)     echo "  Skipped. Give this user access to Docker (docker group or rootless Docker) before 'cheese update-images'." ;;
+    esac
+  else
+    echo "  Is the Docker daemon running? Check 'sudo systemctl status docker'."
+  fi
+}
+check_docker_access
+
 # Environment file is in ./config/cheese-env.conf.template
 env_file="./config/cheese-env.conf.template"
 
@@ -34,12 +65,15 @@ echo "Preparing folders..."
 
 mkdir -p "${HOME}/.config"
 mkdir -p "${HOME}/.config/cheese"
-chmod -R 777 "${HOME}/.config/cheese"
+# Readable by the containers, writable by the owner, private files left private.
+source ./scripts/_config-permissions
+set_config_permissions "${HOME}/.config/cheese"
 
 mkdir -p "${HOME}/.local"
 mkdir -p "${HOME}/.local/bin"
 mkdir -p "${HOME}/.local/bin/cheese"
-chmod -R 777 "${HOME}/.local/bin/cheese"
+# Scripts this user runs: nobody else may replace them.
+chmod -R u+rwX,go+rX,go-w "${HOME}/.local/bin/cheese"
 
 # ── Job-data directory ────────────────────────────────────────────────────────
 # CHEESE persists job state (search jobs, downloads) on disk. The jobs containers
