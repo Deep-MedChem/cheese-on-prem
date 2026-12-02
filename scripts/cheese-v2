@@ -848,6 +848,17 @@ start_stack() {
   render_runtime_env
   log "Starting CHEESE V2 (project ${STATE[PROJECT]}, bundle sha256:${STATE[CURRENT_DIGEST]:0:12})..."
   local deadline=$((SECONDS + timeout)) service health all_ok
+  # A container left by a start that failed (no licence yet, for example) keeps
+  # restarting with its failed health state and its old log lines. `up -d` does
+  # not replace it, so the check below would fail at once and print the old
+  # error while the container is already loading with the corrected setup.
+  for service in backend ui edge legacy-db; do
+    case "$(service_health "$service")" in
+      exited* | dead* | restarting* | */unhealthy)
+        log "Replacing the $service container left by an earlier failed start..."
+        compose rm -sf "$service" >/dev/null 2>&1 || true ;;
+    esac
+  done
   compose up -d --pull never --remove-orphans || return 1
   while :; do
     all_ok=1
@@ -958,7 +969,7 @@ cmd_sdk_install() {
   # No index, no pip.conf: every wheel comes from the bundle and must match its pinned hash.
   PIP_CONFIG_FILE=/dev/null "$VENV/bin/pip" install --no-index --no-cache-dir --disable-pip-version-check \
     --find-links "$wheelhouse" --require-hashes -r "$wheelhouse/requirements.lock"
-  log "SDK installed in $VENV. Use it with: dmc.Client(api_url=\"http://127.0.0.1:${DEFAULT_API_PORT}\", on_prem=True)"
+  log "SDK installed in $VENV. Use it with: dmc.Client(api_url=\"http://127.0.0.1:${DEFAULT_UI_PORT}\", on_prem=True)"
 }
 
 cmd_logs() {
