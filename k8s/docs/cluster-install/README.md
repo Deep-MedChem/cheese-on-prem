@@ -1,0 +1,108 @@
+# Install CHEESE on your Kubernetes cluster
+
+Start here if your DeepMedChem handoff names a **protected Kubernetes installation**. You will run the CHEESE V2 browser and search API at one internal HTTPS address. Your installation uses the Kubernetes kit, the protected add-on and the database releases listed together in your delivery item. Check that the item names your site and release before opening the media.
+
+## Start with the Kubernetes CLI
+
+Use the `cheese` executable at the root of your verified Kubernetes kit. From that directory, run `./cheese --help` and `./cheese --version`. You can also put the verified kit directory on your workstation PATH. Keep the executable with its kit helpers when moving it. Each installation command takes an explicit site file and checks the live cluster UID against it.
+
+**Choose a cluster-bound licence for Kubernetes.** Both modes below survive worker replacement. The node-bound file is for a separate single-node trial. The protected Kubernetes CLI accepts only the two cluster modes.
+
+## Choose the guide named in your handoff
+
+| Your site's network policy | Your installation guide | What you receive for licensing |
+| --- | --- | --- |
+| CHEESE runs without internet access | [Offline cluster licence](offline.md) | A signed file for the cluster and a matching signed data grant |
+| One licensing agent may reach the approved licensing service over HTTPS | [Connected cluster licence](connected.md) | An activation key, followed by a signed data grant after activation |
+
+Both licences follow the cluster across worker replacements. Image and database transfer use your staging host and internal registry in both guides. Permission for the licensing agent to connect does not imply permission for application workloads to download data. If your handoff omits the mode, release, add-on or approved catalogue list, give the delivery contact the missing field before installing. An operator using an assistant can also give it the [site operator instructions](AGENTS.md).
+
+The connected agent activates the customer key at `https://licensing.deepmedchem.com` and renews its lease automatically. The protected data grant is issued separately after the first activation. For the offline mode, send the UID and recipient public key together so DeepMedChem can return the signed licence and grant in one delivery. Your delivery contact provides the verified CLI kit for the identity step; an administrator can also obtain the UID with `kubectl --context "$CONTEXT" get namespace kube-system -o jsonpath='{.metadata.uid}'`.
+
+## Prepare the site
+
+1. Give DeepMedChem your chosen mode, Kubernetes version, namespace, registry Docker endpoint and repository key, approved database IDs, StorageClass or claim, ingress class, HTTPS hostname and access-control requirements. Name the people who will receive the private handoff and review a test search. Exchange credential values through the restricted 1Password handoff.
+2. Provide Linux/amd64 workers, a CNI enforcing NetworkPolicy, internal DNS, a TLS certificate trusted by your clients and storage reachable from the workers eligible to run CHEESE. Use the allocatable memory, disk and scratch requirements of your **specific catalogue roster**. Protected libraries use non-swapping memory at runtime. Allow room on the data volume for the active and rollback releases, plus staging space for an update.
+3. On the site workstation, have Bash, kubectl, Helm 3, crane, OpenSSL 3, sha256sum and Python 3.9+ with PyYAML. For disconnected Python SDK use, bring the supplied wheelhouse and matching Python interpreter. Select the intended context and verify the site identity. The installer needs namespace deployment permissions and the scoped grant for reading the identity of the `kube-system` namespace. Your platform administrator can provision the required permissions.
+   The *installer account* also reads the `kubernetes` Service and lists its EndpointSlices in `default`. Check with the same account that will install the release. Each command below should print `yes`.
+
+   ```bash
+   : "${CONTEXT:?Set CONTEXT to the target kubeconfig context}"
+   kubectl --context "$CONTEXT" auth can-i get namespace/kube-system
+   kubectl --context "$CONTEXT" auth can-i get service/kubernetes -n default
+   kubectl --context "$CONTEXT" auth can-i list endpointslices.discovery.k8s.io -n default
+   ```
+
+4. Generate the site's X25519 recipient key on a private filesystem. Keep a recoverable private copy under site control. Send the **public** key, its verified fingerprint and site identifier to your delivery contact. For initial registration, run the commands below in an empty private directory. For an existing site, reuse its key. Rebuilding the cluster changes the UID.
+
+```bash
+umask 077
+./cheese identity --context "$CONTEXT"
+# First registration only. On a repeat visit, use the existing private key.
+if [ -e recipient.pem ]; then
+  echo "Using the existing site key"
+else
+  openssl genpkey -algorithm X25519 -out recipient.pem
+fi
+openssl pkey -in recipient.pem -pubout -out recipient.pub.pem &&
+  (set -o pipefail; openssl pkey -pubin -in recipient.pub.pem -outform DER | tail -c 32 | sha256sum)
+```
+
+Send the printed namespace UID, `recipient.pub.pem`, and the SHA-256 printed for its raw X25519 public key. Confirm the fingerprint with the delivery contact through the agreed second channel.
+
+## Receive and stage the release
+
+Open your recipient-restricted 1Password share. Retrieve the release media through its transfer location on the approved staging workstation, or receive it on approved offline media. Use the independently supplied SHA-256 values to check the kit and add-on **before extraction**, then check their `SHA256SUMS`. Verify the release manifest, profile, trust-key fingerprints, image digests, model and selected database versions against the same item. Use your site's prefilled values and mode-specific add-on. Keep the previous working set together for recovery.
+
+Your delivery contact supplies a prefilled operator file based on [operator.example.yaml](operator.example.yaml). Save it as `operator.yaml` in your private site directory, alongside the supplied Helm values and profile. Set `SITE` to its absolute path for the examples below. The operator file contains paths to credentials. Store the credential values in the private files. Relative paths in `operator.yaml` resolve beside that file. Keep a versioned copy with each approved release. Copy archive and profile SHA-256 values as 64 hex digits. Copy the full runtime image reference, including its registry path and `@sha256:` digest.
+
+| Value | Where it comes from |
+| --- | --- |
+| Kubernetes context, namespace, data claim, optional state claim, ingress URL and registry repository key | Your platform administrator. Confirm where the data volume can attach after a worker moves. |
+| Helm release name, chart filename, add-on, site and import values, image digests, expected database/release pairs | Your delivery item. Use its exact Helm release name even when your namespace has a different name. |
+| Media paths on the staging host and the import worker, private paths for keys/grants, and writable paths for outputs | Your site operator. An import Job reads the worker's media path. |
+| Licensing policy, key Secret and initial lease output | The connected installation only. Your delivery contact supplies the approved origin and the site confirms how to reach it. |
+
+For each archive, use the expected checksum from the handoff. Run the following in a private staging directory with the archive filename, digest and archive root for this delivery. Repeat for the add-on.
+
+```bash
+printf '%s  %s\n' "$EXPECTED_SHA256" "$ARCHIVE" | sha256sum -c - &&
+  tar -xzf "$ARCHIVE" &&
+  (cd "$ARCHIVE_ROOT" && sha256sum -c --quiet SHA256SUMS)
+```
+
+For Artifactory, request the **Docker registry endpoint** and repository key from the registry administrator. For example, image names under a path-based registry may begin with `registry.example.org/cheese/`. Authenticate to the registry host using the site's push credential on the staging host. Use a separate read-only robot credential for the Kubernetes image-pull Secret. Install the site's CA on the staging host and every eligible worker. Use the delivered image inventory and mirroring commands, then verify every mirrored reference with `crane digest` against the handoff. Include the protected API and paired UI and, for connected licensing, the agent. A successful push of the base images alone covers only part of the delivery.
+
+Prepare the dedicated namespace, default-deny egress policy, storage, image-pull Secret and site ingress using the names in your handoff. The import job may need a narrowly scoped mount on the media worker. The search API must remain schedulable on another eligible worker. Follow **only the licence guide selected above** to activate and deploy.
+
+## Import the stock catalogues and model
+
+Use this step when your selected licence guide calls for the ordinary-data import. The site handoff identifies the kit directory, local chart, import-only site values, extracted stock/model media and trusted root checksum digest. Set `import_values` in the operator file to your import-only Helm values. Run the following on a workstation with the data PVC mounted and the approved site kubeconfig. Run one import at a time. If your site uses a media worker instead, use the Kubernetes import Job recipe delivered for the same claim, namespace and context.
+
+```bash
+./cheese import-stock --site "$SITE" --media "$STOCK_MEDIA" \
+  --data "$MOUNTED_DATA_PVC" --digest "$CORE_CHECKSUM_DIGEST"
+```
+
+Check that each selected stock release and the model reports `ok` or `present`. Continue in the chosen licence guide for encrypted package import and deployment.
+
+## Verify the site and operate it
+
+The protected installer checks the catalogue through a local port-forward. Verify ingress separately from a scientist's workstation. The standalone verifier makes HTTPS requests without browser cookies or an Authorization header and stops on redirects. If your ingress requires interactive SSO, use the site's approved browser and authenticated API/SDK workflow for the external check. Keep the port-forward result as evidence for the in-cluster service and record any missing authenticated API procedure with your delivery contact.
+
+From the verified kit, run the following against the site file. `status` shows the installed Helm release and revision, then exercises the exact roster and a search on each database through the configured site origin. An unsuccessful ingress search returns a nonzero exit code. For a separate search check use `verify`.
+
+```bash
+./cheese status --site "$SITE"
+./cheese verify --site "$SITE"
+```
+
+Open that same URL from a scientist's workstation, select one of the installed databases and run a known query. Check the returned structure and database, then repeat against the same origin from the supplied Python SDK or the V2 API. Keep the release, catalogue IDs and result of the check in your installation record.
+
+For an update, stage the newly approved media, verify its digests and keep the current profile, image references, still-valid grant and site values. From the newly verified kit run `./cheese update --site "$SITE"` with the operator file for the new release. For new protected packages, run `./cheese import` first as in the selected mode guide. Verify the served database/release pairs after an application update, database change or rollback. The protected add-on's release instructions describe how to restore the previous files and Kubernetes release together. Reserve a maintenance window for data reload.
+
+For support, run the following from the kit using the installed Helm release name. Review the local JSON, including its log coverage, before sharing it with your support contact.
+
+```bash
+./cheese diagnostics --site "$SITE" --since 24h --output cheese-support.json
+```

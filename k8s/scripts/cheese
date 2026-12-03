@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Operate a protected CHEESE Kubernetes installation from its verified kit."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from uuid import UUID
+
+
+KIT = Path(__file__).resolve().parent
+# The signed protected renderer checks this release name, independently of namespace.
+RELEASE = "cheese-protected-eval"
+
+
+def cluster_uid(context):
+    if not context.strip() or context.startswith("-"):
+        raise ValueError("specify a Kubernetes context name")
+    uid = subprocess.check_output(
+        ["kubectl", "--context", context, "get", "namespace", "kube-system",
+         "-o", "jsonpath={.metadata.uid}"], text=True
+    ).strip()
+    return str(UUID(uid))
+
+
+def read_yaml(path):
+    try:
+        import yaml
+    except ImportError:
+        raise ValueError("install PyYAML for the kit's Python interpreter") from None
+    try:
+        data = yaml.safe_load(path.read_text())
+    except yaml.YAMLError:
+        raise ValueError(f"invalid YAML in {path}") from None
+    if not isinstance(data, dict):
+        raise ValueError(f"expected a mapping in {path}")
+    return data
+
+
+class Site:
+    def __init__(self, path):
+        self.directory = path.resolve().parent
+        self.settings = read_yaml(path)
+        self.context = self.value("context")
+        self.namespace = self.value("namespace")
+        if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", self.namespace):
+            raise ValueError("invalid Kubernetes namespace")
+        self.uid = str(UUID(self.value("cluster_uid")))
+        if cluster_uid(self.context) != self.uid:
+            raise ValueError("cluster UID differs from the approved site; check the kubeconfig context")
+        self.target = ["--context", self.context, "--namespace", self.namespace]
+
+    def value(self, key):
+        value = self.settings.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"site file requires {key}")
+        return value
+
+    def path(self, key):
+        return self.directory / self.value(key)
+
+    def import_stock(self, args):
+        version = (KIT / "VERSION").read_text().strip()
+        kube = json.loads(subprocess.check_output(
+            ["kubectl", "--context", self.context, "version", "-o", "json"], text=True
+        ))
+        with tempfile.TemporaryDirectory() as work:
+            rendered = Path(work) / "import.yaml"
+            with rendered.open("w") as stream:
+                subprocess.run(["helm", "template", RELEASE, KIT / f"cheese-{version}.tgz",
+                                "--namespace", self.namespace, "--kube-version", kube["serverVersion"]["gitVersion"],
+                                "-f", KIT / "values-offline.yaml", "-f", self.path("import_values")],
+                               stdout=stream, check=True)
+            subprocess.run([KIT / "import-offline-data", "--rendered", rendered, "--media", args.media,
+                            "--data", args.data, "--trusted-digest", args.digest], check=True)
+
+    def verify(self):
+        roster = self.settings.get("libraries")
+        if not isinstance(roster, dict) or not roster:
+            raise ValueError("site file needs the expected libraries as database_id: release_id pairs")
+        pairs = []
+        for name, release in roster.items():
+            if not isinstance(name, str) or not isinstance(release, str) or not name or not release:
+                raise ValueError("each library needs a database ID and quoted release ID")
+            pairs.append(f"{name}={release}")
+        subprocess.run([KIT / "verify-site", self.value("url"), *pairs], check=True)
+
+    def installed(self):
+        # Helm supports environment overrides for API server and identity. Use the same
+        # context selection as the protected installer.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HELM_KUBE") and k != "HELM_NAMESPACE"}
+        rows = json.loads(subprocess.check_output(
+            ["helm", "list", "--kube-context", self.context, "--namespace", self.namespace,
+             "--all", "--filter", f"^{RELEASE}$", "--output", "json"], env=env, text=True
+        ))
+        if len(rows) != 1 or rows[0]["name"] != RELEASE:
+            raise ValueError(f"no installed Helm release {RELEASE} in {self.namespace}")
+        return rows[0]
+
+    def deploy_command(self, args):
+        values_path = self.path("values")
+        platform = read_yaml(values_path).get("platform", {})
+        licence = platform.get("licence", {}) if isinstance(platform, dict) else {}
+        if not isinstance(licence, dict):
+            raise ValueError("invalid platform.licence settings")
+        offline = licence.get("clusterBound", False)
+        connected = licence.get("connectedProtected", False)
+        if type(offline) is not bool or type(connected) is not bool or offline == connected:
+            raise ValueError("select exactly one cluster licence in the values: clusterBound or connectedProtected")
+        if connected != ("connected_policy" in self.settings):
+            raise ValueError("connected_policy is required only for a connected cluster licence")
+        action = args.command
+        common = [*self.target, "--kit", KIT, "--values", values_path, "--profile", self.path("profile"),
+                  "--profile-sha256", self.value("profile_sha256"), "--runtime-image", self.value("runtime_image")]
+        if connected:
+            common.extend(["--connected-policy", self.path("connected_policy")])
+        helper = self.path("addon") / "protected-site"
+        if action == "activate":
+            if not connected:
+                raise ValueError("offline cluster files are issued by DeepMedChem; proceed to install")
+            return [helper, "activate", *common, "--license-output", args.output]
+        if action == "import":
+            return [helper, "import", *common, "--media", args.media]
+        if action == "update":
+            self.installed()
+            owner = subprocess.check_output(
+                ["kubectl", *self.target, "get", "deployment", "cheese-platform", "--ignore-not-found",
+                 "-o", r"jsonpath={.metadata.annotations.meta\.helm\.sh/release-name}"], text=True
+            ).strip()
+            if owner != RELEASE:
+                raise ValueError("update requires an installed protected API; complete the initial install first")
+        credentials = ["--grant-file", self.path("grant"), "--recipient-private-key", self.path("recipient_key"),
+                       "--publisher-key", self.path("publisher_key"), "--grant-issuer-key", self.path("grant_issuer_key")]
+        if offline:
+            credentials.extend(["--license-file", self.path("cluster_licence")])
+        elif "cluster_licence" in self.settings:
+            raise ValueError("the connected installation reads the agent lease; remove cluster_licence")
+        return [helper, "deploy", *common, *credentials]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="store_true", help="show the packaged Kubernetes kit version")
+    commands = parser.add_subparsers(dest="command")
+    identity = commands.add_parser("identity", help="read the cluster UID for registration")
+    identity.add_argument("--context", required=True)
+    for name, help_text in {
+        "activate": "activate the connected agent and export the initial signed lease",
+        "import": "import the protected packages from the media worker",
+        "import-stock": "import signed stock catalogues and model on a mounted data claim",
+        "install": "deploy and verify the site with the signed grant",
+        "update": "apply an approved update or renewal to an installed release",
+        "status": "show the target, installed Helm revision and live site search check",
+        "verify": "check the exact catalogue and search each library at the site URL",
+        "diagnostics": "export a local, reviewable support report",
+    }.items():
+        sub = commands.add_parser(name, help=help_text)
+        sub.add_argument("--site", required=True, type=Path, help="path to the site operator YAML")
+        if name == "activate":
+            sub.add_argument("--output", required=True, help="private path for the signed initial lease")
+        elif name == "import":
+            sub.add_argument("--media", required=True, help="absolute directory on the media worker")
+        elif name == "import-stock":
+            sub.add_argument("--media", required=True, help="stock media on this host")
+            sub.add_argument("--data", required=True, help="data PVC mounted on this host")
+            sub.add_argument("--digest", required=True, help="trusted digest of the root checksum list")
+        elif name == "diagnostics":
+            sub.add_argument("--output", required=True)
+            sub.add_argument("--since", default="24h")
+    args = parser.parse_args()
+    if args.version:
+        print("CHEESE Kubernetes", (KIT / "VERSION").read_text().strip())
+        return
+    if not args.command:
+        parser.print_help()
+        return
+    if args.command == "identity":
+        print(cluster_uid(args.context))
+        return
+    site = Site(args.site)
+    print(f"Context {site.context} | cluster {site.uid} | namespace {site.namespace} | release {RELEASE}",
+          file=sys.stderr, flush=True)
+    if args.command == "status":
+        row = site.installed()
+        print(f"Installed {row['chart']} | Helm revision {row['revision']} | {row['status']}", flush=True)
+        if row["status"] != "deployed":
+            raise ValueError("Helm release is not deployed; search readiness unconfirmed")
+        print("Checking search readiness at the configured site origin", flush=True)
+        site.verify()
+    elif args.command == "import-stock":
+        site.import_stock(args)
+    elif args.command == "verify":
+        site.verify()
+    elif args.command == "diagnostics":
+        subprocess.run([KIT / "support-bundle", *site.target, "--release", RELEASE,
+                        "--since", args.since, "--output", args.output], check=True)
+    else:
+        subprocess.run(site.deploy_command(args), check=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as exc:
+        sys.exit(exc.returncode if exc.returncode > 0 else 1)
+    except (OSError, ValueError, KeyError) as exc:
+        sys.exit(f"cheese: {exc}")
