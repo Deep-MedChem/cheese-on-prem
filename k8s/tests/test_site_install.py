@@ -77,6 +77,20 @@ class RestartForLicenceTest(unittest.TestCase):
         s.kube.assert_not_called()
 
 
+class DeployHistoryTest(unittest.TestCase):
+    """A release left pending stops the deploy; the listing works on Helm 3 and 4."""
+
+    def test_a_pending_release_is_refused_without_the_all_flag(self):
+        s = site(True)
+        s.helm, s.preflight = ["helm"], mock.Mock()
+        s.run = mock.Mock(return_value=json.dumps([{"revision": "2", "status": "pending-upgrade"}]))
+        with self.assertRaisesRegex(si.Failed, "pending-upgrade"):
+            s.deploy()
+        command = s.run.call_args.args[0]
+        self.assertNotIn("--all", command)   # Helm 4.3 has no --all
+        self.assertIn("--pending", command)  # not listed by default in Helm 3
+
+
 class LicenceFileTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

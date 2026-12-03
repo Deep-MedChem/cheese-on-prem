@@ -355,7 +355,9 @@ class Site:
 
     def deploy(self):
         self.preflight()
-        history = json.loads(self.run(self.helm + ["list", "--all", "--filter", "^cheese$", "-o", "json"]))
+        # Every status by name: Helm 3 lists only deployed and failed by default, and Helm 4.3 has no --all.
+        states = ["--deployed", "--failed", "--pending", "--superseded", "--uninstalling", "--uninstalled"]
+        history = json.loads(self.run(self.helm + ["list"] + states + ["--filter", "^cheese$", "-o", "json"]))
         if history and history[0]["status"].startswith("pending-"):
             raise Failed(f"Helm revision {history[0]['revision']} is {history[0]['status']}: another deploy is running, or was "
                          "killed. If none is running, see quick-airgap.md, Interrupted deploy")
