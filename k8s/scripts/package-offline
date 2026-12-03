@@ -19,6 +19,7 @@ cp "$1" "$work/chart/release.yaml"
 cp "$1" "$out/release.yaml"
 cp "$k8s/charts/cheese/values-offline.yaml" "$k8s/manifests/offline/"*.yaml "$out/"
 cp "$k8s/scripts/"{site-install,import-offline-data,transfer-images,verify-site,support-bundle} "$out/"
+cp "$k8s/../v2/install-notebook-kernel" "$out/"   # the SDK wheels travel in the core bundle
 cp "$k8s/docs/"{quick-airgap,airgap,support}.md "$out/"
 # The packaged chart must render for the example site (plus an API address) before it ships.
 "${HELM:-helm}" template cheese "$out/cheese-$version.tgz" -n cheese --kube-version 1.28.0 \
