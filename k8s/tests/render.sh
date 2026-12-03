@@ -202,6 +202,7 @@ HELM="$HELM" "$here/../scripts/package-offline" "$release" "$work/pkg" >/dev/nul
 tar -xzf "$work"/pkg/cheese-k8s-*.tar.gz -C "$work/pkg" --strip-components=1
 if (cd "$work/pkg" && sha256sum -c --quiet SHA256SUMS); then pass "offline package sums"; else bad "offline package sums"; fi
 if [ -x "$work/pkg/install-notebook-kernel" ]; then pass "offline package sdk kernel installer"; else bad "offline package sdk kernel installer"; fi
+if [ -x "$work/pkg/check-updates" ]; then pass "offline package update check"; else bad "offline package update check"; fi
 off_chart="$(ls "$work"/pkg/cheese-[0-9]*.tgz)"
 # The example site: cluster licence, import Job on offline.importNode.
 offline=(-f "$work/pkg/values-offline.yaml" -f "$work/pkg/site.example.yaml" "${api_egress[@]}")

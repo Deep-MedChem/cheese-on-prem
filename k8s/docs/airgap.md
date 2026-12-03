@@ -287,4 +287,19 @@ Helm alone selects the version: `helm rollback cheese <revision> -n cheese --wai
 to the previous images and data. Keep the previous release's folders and images until you no
 longer need it; nothing deletes them. Adding a library is the same without step 1.
 
+## Check for updates
+
+`check-updates` asks DeepMedChem's licensing service whether a newer CHEESE version or library
+release exists. It only reports: it downloads nothing and changes nothing. The site cannot reach
+the service, so run it from the unpacked kit on any connected workstation with Python 3.9+:
+
+```bash
+./check-updates --key-file /private/licence-key     # or: --key-file - to read the key from standard input
+```
+
+It sends your licence key (`DMCH-…`), the kit's version and the library releases in `release.yaml`.
+If you installed fewer libraries, name them: `--library vast-2026-h2=2026-h2.3`, once for each.
+It prints the newer version with its note, the libraries with a newer release and the new
+libraries. Exit status: 0 up to date, 10 an update is available, 1 error.
+
 Diagnostics and usage counts: `./support-bundle`, see [support.md](support.md).

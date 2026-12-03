@@ -20,7 +20,7 @@ cp "$1" "$work/chart/release.yaml"
 cp "$1" "$out/release.yaml"
 cp "$chart/values-offline.yaml" "$k8s/manifests/offline/"*.yaml "$out/"
 printf '%s\n' "$version" > "$out/VERSION"
-cp "$k8s/scripts/"{cheese,site-install,import-offline-data,transfer-images,verify-site,support-bundle} "$out/"
+cp "$k8s/scripts/"{cheese,site-install,import-offline-data,transfer-images,verify-site,support-bundle,check-updates} "$out/"
 cp "$k8s/../v2/install-notebook-kernel" "$out/"   # the SDK wheels travel in the core bundle
 cp "$k8s/docs/"{quick-airgap,airgap,support}.md "$out/"
 cp "$k8s/docs/kit-entry.md" "$out/README.md"

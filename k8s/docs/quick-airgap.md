@@ -30,6 +30,7 @@ reports the node's identity, and `--media` is on that node.
 | Application update, same data | in the new kit, with your `site.yaml`: `./site-install deploy "${SITE[@]}"` |
 | New or updated library | the same, plus `--media` and `--core-digest` |
 | Licence renewal | `./site-install deploy "${SITE[@]}" --license new.json --replace-license` |
+| Is there an update? | on a connected workstation: `./check-updates --key-file <file>`, see airgap.md |
 | Roll back | `helm rollback`, see airgap.md |
 
 Each run applies `site.yaml` as the complete configuration: values set any other way are dropped.

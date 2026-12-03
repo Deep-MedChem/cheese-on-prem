@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Ask DeepMedChem whether a newer CHEESE release or library release exists for this kit.
+
+  check-updates --key-file licence-key.txt
+  check-updates --key-file - < licence-key.txt
+
+It only reports: it downloads nothing and changes nothing. It sends the licence key, the kit's
+version and its library releases (release.yaml beside this script) to the licensing service. Run
+it on a machine that can reach that service: for a disconnected site, any connected workstation
+holding the unpacked kit. release.yaml lists every library of the release: if you installed
+fewer, name yours with --library.
+
+Exit status: 0 up to date, 10 an update is available, 1 error. Needs Python 3.9+.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+from urllib import error, parse, request
+
+KIT = Path(__file__).resolve().parent
+ORIGIN = "https://licensing.deepmedchem.com"
+NAME = r"[A-Za-z0-9][A-Za-z0-9._+-]*"
+UPDATE = 10
+
+
+class Failed(Exception):
+    pass
+
+
+class NoRedirect(request.HTTPRedirectHandler):
+    """The key goes to the configured origin only."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise Failed(f"HTTP {code} redirect. Use the final licensing origin.")
+
+
+def installed(path):
+    """(version, {database_id: release_id}) from release.yaml: the three plain fields, no YAML parser."""
+    version, libraries, section, database = None, {}, None, None
+    try:
+        text = path.read_text()
+    except (OSError, ValueError):
+        raise Failed(f"cannot read {path}; run this from the unpacked kit") from None
+    for line in text.splitlines():
+        top = re.fullmatch(r"([A-Za-z_]+):(.*)", line)
+        if top:
+            section = top[1]
+        field = re.fullmatch(r"( *-? *)(version|database_id|release_id): *['\"]?(%s)['\"]?" % NAME, line.rstrip())
+        if not field:
+            continue
+        indent, key, value = field.groups()
+        if key == "version" and not indent:
+            version = value
+        elif section == "data" and key == "database_id" and "-" in indent:
+            database = value
+        elif section == "data" and key == "release_id" and database and indent and "-" not in indent:
+            libraries[database], database = value, None
+    if not version or not libraries:
+        raise Failed(f"{path} names no version or no library releases")
+    return version, libraries
+
+
+def read_key(source):
+    try:
+        text = sys.stdin.read() if source == "-" else Path(source).read_text()
+    except (OSError, ValueError):
+        raise Failed("cannot read the licence key file") from None
+    key = text.strip()
+    if not re.fullmatch(r"[\x21-\x7e]+", key):
+        raise Failed("the key file must hold the licence key alone, on one line")
+    return key
+
+
+def ask(origin, key, version, libraries):
+    query = [("installed_version", version)] + [("installed_library", f"{db}={rel}") for db, rel in libraries.items()]
+    req = request.Request(f"{origin}/v1/updates?{parse.urlencode(query)}",
+                          headers={"Authorization": "Bearer " + key, "Accept": "application/json"})
+    try:
+        with request.build_opener(NoRedirect()).open(req, timeout=30) as response:
+            answer = json.load(response)
+    except error.HTTPError as exc:
+        if exc.code == 401:
+            raise Failed("the licensing service does not know this licence key") from None
+        if exc.code == 403:
+            try:
+                code = json.load(exc)["detail"]["code"]
+            except (ValueError, KeyError, TypeError):
+                code = "refused"
+            raise Failed(f"the licensing service refused this licence key ({plain(code)})") from None
+        raise Failed(f"the licensing service answered HTTP {exc.code}") from None
+    except error.URLError as exc:
+        raise Failed(f"cannot reach {origin}: {exc.reason}") from None
+    except (OSError, ValueError) as exc:
+        raise Failed(f"no usable answer from {origin}: {type(exc).__name__}") from None
+    if not isinstance(answer, dict):
+        raise Failed(f"no usable answer from {origin}")
+    return answer
+
+
+def plain(value):
+    """Server text for the terminal: printable characters only."""
+    return "".join(c if c.isprintable() else " " for c in str(value)).strip()
+
+
+def report(answer, version, libraries):
+    """Print the answer; return the exit status."""
+    latest = answer.get("latest")
+    if not isinstance(latest, dict):
+        print(f"CHEESE {version}: DeepMedChem has published no release to compare with.")
+        return 0
+    newer, offered = answer.get("update_available"), latest.get("libraries")
+    offered = offered if isinstance(offered, dict) else {}
+    lists = [answer.get(k) if isinstance(answer.get(k), list) else [] for k in ("libraries_changed", "libraries_new")]
+    # An entry is a database_id, or an object naming it.
+    names = ([e.get("database_id") if isinstance(e, dict) else e for e in entries] for entries in lists)
+    changed, new = ([n for n in found if isinstance(n, str)] for found in names)
+    if newer is None and not changed and not new:
+        raise Failed(f"the licensing service cannot compare {version} with {plain(latest.get('version'))}")
+    if not (newer or changed or new):
+        print(f"CHEESE {version} and its libraries are up to date.")
+        return 0
+    if newer:
+        published = plain(latest.get("published_at") or "")[:10]
+        print(f"CHEESE {plain(latest.get('version'))} is available" + (f", published {published}" if published else "")
+              + f". This kit is {version}.")
+        for line in str(latest.get("notes") or "").splitlines():
+            print("  " + plain(line))
+    else:
+        print(f"CHEESE {version} is the latest version.")
+    if changed:
+        print("Libraries with a newer release:")
+        for db in changed:
+            print(f"  {plain(db)}: {libraries.get(db, '?')} -> {plain(offered.get(db, '?'))}")
+    if new:
+        print("New libraries:")
+        for db in new:
+            print(f"  {plain(db)}: {plain(offered.get(db, '?'))}")
+    print("Nothing was downloaded or changed. Ask your DeepMedChem delivery contact for the update.")
+    return UPDATE
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--key-file", required=True, metavar="PATH",
+                        help="file holding the licence key, or - to read it from standard input")
+    parser.add_argument("--url", default=ORIGIN, help=f"licensing origin, HTTPS only (default: {ORIGIN})")
+    parser.add_argument("--library", action="append", default=[], metavar="ID=RELEASE",
+                        help="an installed library release; repeat it. Replaces the list in release.yaml")
+    args = parser.parse_args(argv)
+    origin = args.url.rstrip("/")
+    parts = parse.urlsplit(origin)
+    if (parts.scheme != "https" or not parts.hostname or parts.username or parts.password
+            or parts.path or parts.query or parts.fragment):
+        parser.error("--url must be an HTTPS origin")
+    chosen = {}
+    for pair in args.library:
+        if not re.fullmatch(f"{NAME}={NAME}", pair) or pair.split("=")[0] in chosen:
+            parser.error(f"invalid or repeated ID=RELEASE: {pair!r}")
+        chosen[pair.split("=")[0]] = pair.split("=")[1]
+    try:
+        version, libraries = installed(KIT / "release.yaml")
+        return report(ask(origin, read_key(args.key_file), version, chosen or libraries), version, chosen or libraries)
+    except Failed as failure:
+        print(f"ERROR: {failure}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
