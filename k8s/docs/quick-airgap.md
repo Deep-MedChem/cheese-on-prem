@@ -37,8 +37,9 @@ It checks that a cluster licence names this cluster (a one-node file is checked 
 `--replace-license`, and deletes nothing. The API is unavailable while its libraries load.
 
 **After an error**, fix the cause and repeat the command. Imported data is verified again, not
-copied again; a running import is waited for. A Job that cannot start, or pods that keep
-restarting, end the command at once instead of after the timeout (`--timeout`, default 2h).
+copied again; a running import is waited for. A Job that cannot start, pods that keep
+restarting, or a pod no node can take for a minute (the scheduler's reason is printed) end the
+command at once instead of after the timeout (`--timeout`, default 2h).
 
 **Interrupted deploy.** If `site-install` was killed, Helm can stay in `pending-install` or
 `pending-upgrade`. Check that nobody else is deploying, then look at
