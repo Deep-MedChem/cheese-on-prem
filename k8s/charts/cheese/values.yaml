@@ -87,7 +87,7 @@ platform:
     existingSecret: ""                     # Secret with the offline licence file
     key: license.json                      # key inside that Secret
     clusterBound: false                    # cluster licence file: the API reads the kube-system UID (serviceAccount, rbac, networkPolicy.apiServer)
-    connectedProtected: false              # protected add-on with a licence key only: agent lease plus a separate data grant
+    connectedProtected: false              # protected add-on with a licence key only: the agent keeps the lease and fetches the data grant (licensingAgent.protectedGrantFile)
 
   # With licence.clusterBound or licence.connectedProtected: the API's identity for that one read.
   serviceAccount:
@@ -296,6 +296,9 @@ licensingAgent:
 
   licenseFile: licensing/cheese_license_file.json   # on the state claim; must be in a folder
   statePath: .dmch-licensing-agent.json             # on the state claim
+  # Only with platform.licence.connectedProtected: the agent fetches the signed data grant and keeps it
+  # here, in the folder of licenseFile; the API sees it at /licenses/agent/<file name>. "" → never asks.
+  protectedGrantFile: licensing/protected_grant.json
   healthPort: 8080                         # readiness only; 0 disables
   appVersion: ""
   usageCountersPath: ""

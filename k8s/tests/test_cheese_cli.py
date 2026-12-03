@@ -102,10 +102,30 @@ if name == "verify-site":
         self.cli("activate", "--output", "lease.json")
         self.assertEqual(self.calls[-1][1], "activate")
         self.assertEqual(self.calls[-1][-2:], ["--license-output", "lease.json"])
+        self.cli("activate")
+        self.assertEqual(self.calls[-1][1], "activate")
+        self.assertNotIn("--license-output", self.calls[-1])
         for action in ("install", "update"):
             self.cli(action)
             self.assertIn(str(self.site / "policy.json"), self.calls[-1])
             self.assertNotIn("--license-file", self.calls[-1])
+            self.assertIn(str(self.site / "grant.json"), self.calls[-1])
+
+    def test_connected_install_uses_the_grant_the_agent_fetched(self):
+        self.config.pop("cluster_licence")
+        self.config.pop("grant")
+        self.config["connected_policy"] = "policy.json"
+        self.values["platform"]["licence"] = {"connectedProtected": True}
+        for action in ("install", "update"):
+            self.cli(action)
+            self.assertEqual(self.calls[-1][:2], ["protected-site", "deploy"])
+            self.assertNotIn("--grant-file", self.calls[-1])
+            self.assertIn("--recipient-private-key", self.calls[-1])
+
+    def test_offline_install_needs_its_grant_file(self):
+        self.config.pop("grant")
+        self.assertIn("site file requires grant", self.cli("install", expected=1))
+        self.assertNotIn("protected-site", [x[0] for x in self.calls])
 
     def test_wrong_cluster_or_mode_cannot_deploy(self):
         self.env["TEST_UID"] = "12340000-0000-4000-8000-0123456789bb"

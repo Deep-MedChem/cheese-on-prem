@@ -100,6 +100,40 @@ if grep -Fq 'args: ["--help"]' "$work/released-protected-connected.yaml" &&
 else
   bad "raw connected protected API must stay dark"
 fi
+# Data grant: the agent is told where to keep it, in the folder the API already mounts read-only. Only in this profile.
+r="$work/released-protected-connected.yaml"
+if [ "$(grep -c 'DMCH_PROTECTED_GRANT' "$r")" = 1 ] \
+   && grep -A1 'name: DMCH_PROTECTED_GRANT_FILE$' "$r" | grep -Fq 'value: "/data/licensing/protected_grant.json"' \
+   && grep -A1 'name: CHEESE_LICENSE_FILE_PATH$' "$r" | grep -Fq 'value: "/data/licensing/cheese_license_file.json"' \
+   && [ "$(grep -c 'mountPath: /licenses/agent$' "$r")" = 1 ] \
+   && grep -A2 'mountPath: /licenses/agent$' "$r" | tr -d '\n' | grep -Eq 'subPath: "licensing" +readOnly: true'; then
+  pass "connected agent keeps the data grant beside the licence file"
+else
+  bad "connected agent keeps the data grant beside the licence file"
+fi
+render released-protected-connected-no-grant "$work/rel" "${minimal[@]}" "${connected[@]}" --set licensingAgent.protectedGrantFile=
+if [ "$(diff "$work/released-protected-connected-no-grant.yaml" "$r" | grep -c '^[<>]')" = 2 ] \
+   && ! grep -q 'DMCH_PROTECTED_GRANT' "$work/released-protected-connected-no-grant.yaml"; then
+  pass "the data grant path adds only the agent variable"
+else
+  bad "the data grant path adds only the agent variable"
+fi
+render released-protected-connected-folder "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set licensingAgent.licenseFile=lease/licence.json --set licensingAgent.protectedGrantFile=/lease/grant.json
+if grep -A1 'name: DMCH_PROTECTED_GRANT_FILE$' "$work/released-protected-connected-folder.yaml" | grep -Fq 'value: "/data/lease/grant.json"' \
+   && grep -Fq 'subPath: "lease"' "$work/released-protected-connected-folder.yaml"; then
+  pass "the data grant follows the licence folder"
+else
+  bad "the data grant follows the licence folder"
+fi
+expect_fail connected-grant-other-folder "must be its own file in the folder" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set licensingAgent.protectedGrantFile=grants/protected_grant.json
+expect_fail connected-grant-at-root "must be its own file in the folder" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set licensingAgent.protectedGrantFile=protected_grant.json
+expect_fail connected-grant-is-licence "must be its own file in the folder" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set licensingAgent.protectedGrantFile=licensing/cheese_license_file.json
+expect_fail connected-grant-is-state "must be its own file in the folder" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set licensingAgent.statePath=licensing/state.json --set licensingAgent.protectedGrantFile=licensing/state.json
 # The README's site-values example (Install, 2. Your values), placeholders filled in.
 agent_digest="sha256:$(printf 'a%.0s' $(seq 64))"
 awk '/^# my-site.yaml$/{f=1} f&&/^```$/{exit} f' "$here/../README.md" \
@@ -253,6 +287,11 @@ expect_fail offline-cluster-import-node "needs offline.importNode" "$off_chart" 
   --set offline.importMedia=/srv/core --set offline.trustedDigest=$digest
 expect_fail offline-egress "needs networkPolicy.apiServer.egressTo" "$off_chart" -f "$work/pkg/values-offline.yaml" \
   -f "$work/pkg/site.example.yaml"
+
+# No other profile, online or offline, tells the agent to fetch a data grant.
+with_grant="$(cd "$work" && grep -l 'DMCH_PROTECTED_GRANT' ./*.yaml | sort | tr '\n' ' ')"
+if [ "$with_grant" = "./released-protected-connected-folder.yaml ./released-protected-connected-ipv6.yaml ./released-protected-connected.yaml " ]; then
+  pass "data grant only with connectedProtected"; else bad "data grant only with connectedProtected: $with_grant"; fi
 
 if [ "$failed" != 0 ]; then echo "chart checks FAILED" >&2; exit 1; fi
 echo "all chart checks passed"

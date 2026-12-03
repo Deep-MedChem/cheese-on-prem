@@ -26,6 +26,13 @@
 {{- if or $la.prepareDataDir.enabled (not .Values.data.stateClaim) (eq .Values.data.stateClaim (include "cheese.dataClaimName" .)) }}
 {{- fail "connected protected licensing requires a separate prepared state claim and disables the root init container" }}
 {{- end }}
+{{- with $la.protectedGrantFile }}
+{{- $grant := trimPrefix "/" . }}
+{{- $lic := include "cheese.licenseFileRelPath" $ }}
+{{- if or (ne (dir $grant) (include "cheese.licenseDir" $)) (eq $grant $lic) (eq $grant (trimPrefix "/" $la.statePath)) }}
+{{- fail (printf "licensingAgent.protectedGrantFile %q must be its own file in the folder of licensingAgent.licenseFile (%s): the API mounts only that folder" . (dir $lic)) }}
+{{- end }}
+{{- end }}
 {{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $la.image.digest) }}
 {{- fail "connected protected licensing requires an approved licensingAgent.image.digest" }}
 {{- end }}

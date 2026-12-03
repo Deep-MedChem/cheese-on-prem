@@ -13,11 +13,11 @@ Use the `cheese` executable at the root of your verified Kubernetes kit. From th
 | Your site's network policy | Your installation guide | What you receive for licensing |
 | --- | --- | --- |
 | CHEESE runs without internet access | [Offline cluster licence](offline.md) | A signed file for the cluster and a matching signed data grant |
-| One licensing agent may reach the approved licensing service over HTTPS | [Connected cluster licence](connected.md) | An activation key, followed by a signed data grant after activation |
+| One licensing agent may reach the approved licensing service over HTTPS | [Connected cluster licence](connected.md) | An activation key. The agent fetches the signed data grant itself |
 
 Both licences follow the cluster across worker replacements. Image and database transfer use your staging host and internal registry in both guides. Permission for the licensing agent to connect does not imply permission for application workloads to download data. If your handoff omits the mode, release, add-on or approved catalogue list, give the delivery contact the missing field before installing. An operator using an assistant can also give it the [site operator instructions](AGENTS.md).
 
-The connected agent activates the customer key at `https://licensing.deepmedchem.com` and renews its lease automatically. The protected data grant is issued separately after the first activation. For the offline mode, send the UID and recipient public key together so DeepMedChem can return the signed licence and grant in one delivery. Your delivery contact provides the verified CLI kit for the identity step; an administrator can also obtain the UID with `kubectl --context "$CONTEXT" get namespace kube-system -o jsonpath='{.metadata.uid}'`.
+The connected agent activates the customer key at `https://licensing.deepmedchem.com` and renews its lease automatically. It also fetches the protected data grant for that activation; you handle no grant file. For the offline mode, send the UID and recipient public key together so DeepMedChem can return the signed licence and grant in one delivery. Your delivery contact provides the verified CLI kit for the identity step; an administrator can also obtain the UID with `kubectl --context "$CONTEXT" get namespace kube-system -o jsonpath='{.metadata.uid}'`.
 
 ## Prepare the site
 
