@@ -82,6 +82,18 @@ expect_fail connected-shared-state "separate prepared state claim" "$work/rel" "
   --set data.stateClaim=
 expect_fail connected-wide-egress "must name individual" "$work/rel" "${minimal[@]}" "${connected[@]}" \
   --set 'networkPolicy.licensingAgent.egressTo[0].ipBlock.cidr=0.0.0.0/0'
+expect_fail connected-ipv6-range "must name individual" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.licensingAgent.egressTo[0].ipBlock.cidr=2000::/32'
+expect_fail connected-api-ports-empty "needs networkPolicy.apiServer.egressPorts" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set networkPolicy.apiServer.egressPorts=null
+expect_fail connected-api-ports-other "allows only ports 443 and 6443" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.apiServer.egressPorts={443,5432}'
+expect_fail connected-dns-empty "needs networkPolicy.dns" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set networkPolicy.dns=null
+expect_fail connected-dns-wide "must name one DNS address" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.dns[0].ipBlock.cidr=0.0.0.0/0'
+render released-protected-connected-ipv6 "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.licensingAgent.egressTo[0].ipBlock.cidr=2001:db8::2/128' --set 'networkPolicy.dns[0].ipBlock.cidr=10.96.0.10/32'
 if grep -Fq 'args: ["--help"]' "$work/released-protected-connected.yaml" &&
    grep -Fq 'cidr: 192.0.2.2/32' "$work/released-protected-connected.yaml"; then
   pass "raw connected protected API stays dark"
