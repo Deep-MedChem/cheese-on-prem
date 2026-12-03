@@ -129,4 +129,4 @@ The patch keeps `creationTimestamp`; `ecr-refresh/renewed-at` is the renewal tim
 - `ImagePullBackOff` with `403`/`denied` at install: the Secret was made with the
   raw key, not the role profile.
 - Air-gapped clusters: option 1, plus [the data volume](pvc-data-runbook.md#fill-it-without-network-access-air-gapped)
-  and a [v0 licence file](licensing-agent.md#v0-an-offline-licence-file).
+  and a [cluster licence file](airgap.md#cluster-licence).

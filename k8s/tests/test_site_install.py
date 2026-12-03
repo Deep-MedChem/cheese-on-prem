@@ -109,7 +109,7 @@ class LicenceFileTest(unittest.TestCase):
             site(True, self.cluster(other)).check_license()
 
     def test_machine_licence_on_a_cluster_bound_site_is_refused(self):
-        with self.assertRaisesRegex(si.Failed, "is a machine licence"):
+        with self.assertRaisesRegex(si.Failed, "is a one-node licence"):
             site(True, self.machine()).check_license()
 
     def test_machine_licence_on_a_node_bound_site_is_stored(self):

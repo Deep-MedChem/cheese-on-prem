@@ -173,30 +173,38 @@ HELM="$HELM" "$here/../scripts/package-offline" "$release" "$work/pkg" >/dev/nul
 tar -xzf "$work"/pkg/cheese-k8s-*.tar.gz -C "$work/pkg" --strip-components=1
 if (cd "$work/pkg" && sha256sum -c --quiet SHA256SUMS); then pass "offline package sums"; else bad "offline package sums"; fi
 off_chart="$(ls "$work"/pkg/cheese-[0-9]*.tgz)"
-offline=(-f "$work/pkg/values-offline.yaml" -f "$work/pkg/site.example.yaml")
+# The example site: cluster licence, import Job on offline.importNode.
+offline=(-f "$work/pkg/values-offline.yaml" -f "$work/pkg/site.example.yaml" "${api_egress[@]}")
 digest="sha256:$(printf 'b%.0s' $(seq 64))"
 render offline "$off_chart" "${offline[@]}"
-render offline-identity "$off_chart" "${offline[@]}" --set offline.identityProbe=true --show-only templates/offline-identity.yaml
 render offline-import "$off_chart" "${offline[@]}" --set offline.importMedia=/srv/core --set offline.trustedDigest=$digest \
   --show-only templates/offline-import.yaml
-# Cluster licence offline: no node pin, no host mounts; the import Job goes to importNode.
-grep -vE 'nodeSelector:|kubernetes.io/hostname' "$work/pkg/site.example.yaml" >"$work/site-cluster.yaml"
-offline_cluster=(-f "$work/pkg/values-offline.yaml" -f "$work/site-cluster.yaml" --set platform.licence.clusterBound=true "${api_egress[@]}")
-render offline-cluster "$off_chart" "${offline_cluster[@]}"
-render offline-cluster-import "$off_chart" "${offline_cluster[@]}" --set offline.importNode=node-7 \
-  --set offline.importMedia=/srv/core --set offline.trustedDigest=$digest --show-only templates/offline-import.yaml
-for name in offline offline-identity offline-import offline-cluster offline-cluster-import; do
+# One-node trial: API and import Job pinned to the licensed node, which the identity Job reads.
+offline_node=("${offline[@]}" --set platform.licence.clusterBound=false --set offline.importNode= \
+  --set-string 'platform.nodeSelector.kubernetes\.io/hostname=node-1')
+render offline-node "$off_chart" "${offline_node[@]}"
+# The trial site.yaml as airgap.md describes it: no platform.licence, networkPolicy.apiServer or offline.importNode.
+printf '%s\n' 'onprem: {registry: registry.example.com/cheese}' 'platform:' \
+  '  nodeSelector: {kubernetes.io/hostname: node-1}' '  libraries: {mcule-aa-in-stock: {enabled: true}}' >"$work/site-trial.yaml"
+render offline-trial "$off_chart" -f "$work/pkg/values-offline.yaml" -f "$work/site-trial.yaml"
+render offline-node-identity "$off_chart" "${offline_node[@]}" --set offline.identityProbe=true --show-only templates/offline-identity.yaml
+render offline-node-import "$off_chart" "${offline_node[@]}" --set offline.importMedia=/srv/core --set offline.trustedDigest=$digest \
+  --show-only templates/offline-import.yaml
+for name in offline offline-import offline-node offline-node-identity offline-node-import; do
   if $KUBECONFORM -strict -summary -kubernetes-version "$KUBE_VERSION" <"$work/$name.yaml" >"$work/kc.out" 2>&1; then
     pass "kubeconform $name"; else bad "kubeconform $name: $(cat "$work/kc.out")"; fi
   if grep -E '^ +image:' "$work/$name.yaml" | grep -qvE 'image: "registry\.example\.com/cheese/on-prem/cheese/[a-z-]+@sha256:[0-9a-f]{64}"$'; then
     bad "site images $name"; else pass "site images $name"; fi
 done
-if grep -qE 'kind: (Job|Ingress|PersistentVolume)' "$work/offline.yaml"; then bad "offline has no job, ingress or PV"; else pass "offline has no job, ingress or PV"; fi
-if grep -q 'path: /etc/machine-id' "$work/offline.yaml" && grep -q 'egress: \[\]' "$work/offline.yaml"; then pass "offline identity and egress"; else bad "offline identity and egress"; fi
-r="$work/offline-cluster.yaml"
+for name in offline offline-node; do
+  if grep -qE 'kind: (Job|Ingress|PersistentVolume)' "$work/$name.yaml"; then bad "$name has no job, ingress or PV"; else pass "$name has no job, ingress or PV"; fi
+done
+r="$work/offline.yaml"
 if ! grep -qE 'hostPath|DMC_HOST_ID_FILE|kubernetes.io/hostname' "$r" && grep -q 'automountServiceAccountToken: true' "$r" \
-  && grep -q 'cidr: 172.18.0.2/32' "$r"; then pass "offline cluster: no host mounts or pin"; else bad "offline cluster: no host mounts or pin"; fi
-if grep -q 'kubernetes.io/hostname: "node-7"' "$work/offline-cluster-import.yaml"; then pass "import on importNode"; else bad "import on importNode"; fi
+  && grep -q 'cidr: 172.18.0.2/32' "$r"; then pass "offline: no host mounts or pin"; else bad "offline: no host mounts or pin"; fi
+if grep -q 'kubernetes.io/hostname: "node-1"' "$work/offline-import.yaml"; then pass "import on importNode"; else bad "import on importNode"; fi
+if grep -q 'path: /etc/machine-id' "$work/offline-node.yaml" && grep -q 'egress: \[\]' "$work/offline-node.yaml" \
+  && grep -q 'kubernetes.io/hostname: node-1' "$work/offline-node-import.yaml"; then pass "one-node trial: identity, no egress, pinned import"; else bad "one-node trial: identity, no egress, pinned import"; fi
 # The importer reads the real render: it must get past the pins to the (absent) media.
 mkdir "$work/vol"
 out="$(python3 -I "$here/../scripts/import-offline-data" --rendered "$work/offline.yaml" --media "$work/none" --data "$work/vol" --trusted-digest $digest 2>&1 || true)"
@@ -208,10 +216,12 @@ expect_fail offline-registry "site mirror" "$off_chart" "${offline[@]}" --set on
 expect_fail offline-image-digest "release digests" "$off_chart" "${offline[@]}" --set platform.image.digest=$digest
 expect_fail offline-dev-chart "packaged release.yaml" "$work/dev" "${offline[@]}"
 expect_fail offline-digest "trustedDigest" "$off_chart" "${offline[@]}" --set offline.importMedia=/srv/core
-expect_fail offline-cluster-identity "the licence request is the cluster ID" "$off_chart" "${offline_cluster[@]}" \
+expect_fail offline-cluster-identity "the licence request is the cluster ID" "$off_chart" "${offline[@]}" \
   --set offline.identityProbe=true
-expect_fail offline-cluster-import-node "needs offline.importNode" "$off_chart" "${offline_cluster[@]}" \
+expect_fail offline-cluster-import-node "needs offline.importNode" "$off_chart" "${offline[@]}" --set offline.importNode= \
   --set offline.importMedia=/srv/core --set offline.trustedDigest=$digest
+expect_fail offline-egress "needs networkPolicy.apiServer.egressTo" "$off_chart" -f "$work/pkg/values-offline.yaml" \
+  -f "$work/pkg/site.example.yaml"
 
 if [ "$failed" != 0 ]; then echo "chart checks FAILED" >&2; exit 1; fi
 echo "all chart checks passed"

@@ -20,7 +20,7 @@ API: {{ range .Values.platform.ingress.hosts }}http{{ if $.Values.platform.ingre
 {{- end }}
 {{- if .Values.platform.licence.clusterBound }}
 
-Licence: cluster licence (v1ag). The API checks the cluster ID at start and daily:
+Licence: cluster licence file. The API checks the cluster ID at start and daily:
   kubectl -n {{ .Release.Namespace }} exec deploy/cheese-platform -c platform -- python -c "import entrypoint; entrypoint.main()" verify-license
 {{- end }}
 {{- if .Values.licensingAgent.enabled }}
