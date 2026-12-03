@@ -217,6 +217,7 @@ spec:
               readOnly: true
             {{- end }}
             {{- if $la.enabled }}
+            {{- /* The licence folder: the agent's licence file and, with connectedProtected, its data grant. */}}
             - name: {{ $stateVol }}
               mountPath: /licenses/agent
               subPath: {{ include "cheese.licenseDir" $root | quote }}

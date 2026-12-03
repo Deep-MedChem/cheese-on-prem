@@ -122,7 +122,8 @@ class Site:
         if action == "activate":
             if not connected:
                 raise ValueError("offline cluster files are issued by DeepMedChem; proceed to install")
-            return [helper, "activate", *common, "--license-output", args.output]
+            # The agent fetches the data grant itself; exporting the lease is for a hand-issued grant.
+            return [helper, "activate", *common, *(["--license-output", args.output] if args.output else [])]
         if action == "import":
             return [helper, "import", *common, "--media", args.media]
         if action == "update":
@@ -133,8 +134,12 @@ class Site:
             ).strip()
             if owner != RELEASE:
                 raise ValueError("update requires an installed protected API; complete the initial install first")
-        credentials = ["--grant-file", self.path("grant"), "--recipient-private-key", self.path("recipient_key"),
+        credentials = ["--recipient-private-key", self.path("recipient_key"),
                        "--publisher-key", self.path("publisher_key"), "--grant-issuer-key", self.path("grant_issuer_key")]
+        # Offline: the grant file DeepMedChem sent. Connected: the installer reads the one the agent
+        # fetched, unless the site file names a file.
+        if offline or "grant" in self.settings:
+            credentials[:0] = ["--grant-file", self.path("grant")]
         if offline:
             credentials.extend(["--license-file", self.path("cluster_licence")])
         elif "cluster_licence" in self.settings:
@@ -149,10 +154,10 @@ def main():
     identity = commands.add_parser("identity", help="read the cluster UID for registration")
     identity.add_argument("--context", required=True)
     for name, help_text in {
-        "activate": "activate the connected agent and export the initial signed lease",
+        "activate": "activate the connected agent and wait for its signed lease and data grant",
         "import": "import the protected packages from the media worker",
         "import-stock": "import signed stock catalogues and model on a mounted data claim",
-        "install": "deploy and verify the site with the signed grant",
+        "install": "deploy and verify the site with the signed data grant",
         "update": "apply an approved update or renewal to an installed release",
         "status": "show the target, installed Helm revision and live site search check",
         "verify": "check the exact catalogue and search each library at the site URL",
@@ -161,7 +166,7 @@ def main():
         sub = commands.add_parser(name, help=help_text)
         sub.add_argument("--site", required=True, type=Path, help="path to the site operator YAML")
         if name == "activate":
-            sub.add_argument("--output", required=True, help="private path for the signed initial lease")
+            sub.add_argument("--output", help="also export the signed lease to this new private file")
         elif name == "import":
             sub.add_argument("--media", required=True, help="absolute directory on the media worker")
         elif name == "import-stock":

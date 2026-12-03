@@ -67,7 +67,44 @@ The connected protected add-on uses the opt-in `platform.licence.connectedProtec
 a pre-existing key Secret, a digest-pinned agent image and a separate prepared state claim. It also
 requires explicit per-address allowlists, with distinct rules for the agent's external HTTPS and the
 internal Kubernetes API. The raw platform chart stays dark until the protected add-on selects
-the connected runtime. Use the connected add-on's approved activation and grant procedure.
+the connected runtime. Use the connected add-on's approved activation procedure. The agent also
+fetches the site's data grant: [Data grant](#data-grant-connected-protected-add-on).
+
+### Data grant (connected protected add-on)
+
+Protected libraries need a signed data grant bound to the activation and the cluster. With
+`platform.licence.connectedProtected` the chart sets `DMCH_PROTECTED_GRANT_FILE` on the agent, and
+only then. After activating, the agent asks the licensing server for the grant and writes it next to
+the licence file. You do not request, download or store a grant file.
+
+| | Path |
+|---|---|
+| Setting | `licensingAgent.protectedGrantFile`, default `licensing/protected_grant.json` on the state claim |
+| In the agent pod | `/data/licensing/protected_grant.json` |
+| In the platform pod | `/licenses/agent/protected_grant.json` (the existing read-only mount of the licence folder) |
+
+The file must be in the folder of `licensingAgent.licenseFile`; the chart refuses any other place.
+The request goes to the licensing origin the agent already uses. No NetworkPolicy changes, and the
+platform pod still has no egress outside the cluster. `protectedGrantFile: ""` turns the request off,
+for a site that installs a grant file from DeepMedChem by hand.
+
+```bash
+kubectl -n cheese logs deploy/dmch-licensing-agent -c agent | grep 'protected data grant'
+# INFO protected data grant written: expires 2027-08-28
+kubectl -n cheese exec deploy/dmch-licensing-agent -c agent -- ls -l /data/licensing
+# cheese_license_file.json  protected_grant.json  …
+```
+
+If the log says `protected data grant not available (404 no_protected_scope); asking again at the
+next renewal`, the licence has no protected scope registered yet: contact DeepMedChem. Nothing is
+wrong at your site. The agent asks again at its next renewal (daily), or when its pod restarts.
+`503` means the server cannot sign a grant right now; the agent retries the same way.
+
+Renewal: at a daily renewal the agent asks for a new grant when the file is missing, unreadable or
+within 14 days of its expiry. The protected runtime does not read this file. It reads the copy that
+the add-on's installer verified and stored in the Secret `cheese-dmch-keys` at the last deploy. So
+after the agent has written a renewed grant, run the add-on's deploy again (`./cheese update`) before
+the stored copy expires. If you do not, the stored copy goes stale and the API stops when it expires.
 
 ### One licence per cluster
 
@@ -209,6 +246,8 @@ drop its retry backoff while the licence on disk stays valid for ~30 days.
 | agent: `409` / `activation limit reached` | all `max_activations` slots in use | release the stale activation the log lists, or ask for more |
 | agent: `licensing server unreachable (grace continues)` | no outbound HTTPS, or a NetworkPolicy blocks it | no immediate impact; fix egress (`networkPolicy.licensingAgent`) |
 | agent: `Permission denied` writing the file | folders not prepared | re-enable `prepareDataDir`, or `chgrp 0` + `chmod g+rwxs` them |
+| agent: `protected data grant not available (404 no_protected_scope)` | connected protected add-on: the licence has no protected scope registered yet | contact DeepMedChem; the agent asks again at its next renewal |
+| platform stops when the data grant expires, although the agent wrote a new one | the installed copy of the grant was not refreshed | run the add-on's deploy again (`./cheese update`) |
 
 ## The image
 

@@ -13,13 +13,14 @@ runtime_image: "registry.example.org/cheese/api@sha256:<approved digest>"
 libraries:
   mcule-aa-in-stock: "<approved release>"
   # Add EVERY other selected stock and protected library.
-grant: ./private/grant.json
 recipient_key: ./private/recipient.pem
 publisher_key: ./publisher.pem
 grant_issuer_key: ./grant-issuer.pem
 
-# Offline cluster file (platform.licence.clusterBound: true)
+# Offline cluster file (platform.licence.clusterBound: true) and its matching data grant
 cluster_licence: ./private/license.json
+grant: ./private/grant.json
 # For connected licensing (platform.licence.connectedProtected: true),
-# remove cluster_licence and supply the approved policy instead.
+# remove cluster_licence and grant and supply the approved policy instead.
+# The agent fetches the data grant; set grant only for one DeepMedChem issued by hand.
 # connected_policy: ./connected.json
