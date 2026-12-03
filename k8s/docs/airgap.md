@@ -88,7 +88,7 @@ installs, is `releases/<database_id>/<release_id>/` and `models/<manifest sha256
 ## 4. Import the data
 
 Extract the core bundle, or just `SHA256SUMS`, `payload/models` and the `payload/releases`
-folders you selected. Nothing on the media is executed.
+folders you selected (and `sdk` for the [Python SDK](#python-sdk-optional)). Nothing on the media is executed.
 
 **With a Job**, when the bundle is in a folder on one node (here `/srv/cheese-core`). Name that
 node in `site.yaml` as `offline.importNode`:
@@ -243,6 +243,39 @@ platformUi:
 networkPolicy:
   ingressFrom: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } } }]
 ```
+
+## Python SDK (optional)
+
+The core bundle carries the SDK as wheels in `sdk/wheelhouse`, checked by the bundle's
+`SHA256SUMS`: carry that folder in with the media. The wheels are for Linux x86-64 and
+CPython 3.11, with its `venv` module. Nothing is downloaded:
+
+```bash
+WHEELS=/srv/cheese-core/sdk/wheelhouse
+(cd "$WHEELS" && sha256sum --check --strict --quiet SHA256SUMS)
+python3.11 -m venv ~/cheese-sdk
+~/cheese-sdk/bin/pip install --no-index --require-hashes --find-links "$WHEELS" -r "$WHEELS/requirements.lock"
+```
+
+Use the origin your users open in the browser: the UI serves the API under `/api/v2`, behind
+the same site authentication.
+
+```python
+from deepmedchem import Client
+
+with Client(api_url="https://cheese.example.com") as cheese:
+    print([library["database_id"] for library in cheese.catalog()["libraries"]])
+    hits = cheese.search("NC(Cc1ccccc1)C(=O)O", database="mcule-aa-in-stock", limit=5)
+```
+
+Name the `database`: a search without one skips in-stock catalogues unless you pass
+`include_catalogues=True`, and answers "No database supports this request" when nothing else is
+installed.
+
+For a shared Jupyter server, `./install-notebook-kernel "$WHEELS" /opt/cheese-kernel/bin/python
+/opt/jupyter https://cheese.example.com` installs the SDK into that CPython 3.11 environment
+(it needs `ipykernel`) and registers the kernel **CHEESE (on-prem)**; notebooks then use
+`Client(on_prem=True)`.
 
 ## Update and roll back
 

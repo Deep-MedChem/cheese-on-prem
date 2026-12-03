@@ -235,7 +235,8 @@ kubectl -n cheese exec deploy/cheese-platform -c platform -- python -c \
 ```
 
 The [Python SDK](https://github.com/Deep-MedChem/deepmedchem-python) takes the
-API's base URL; publish it with `platform.ingress`, behind your authentication.
+API's base URL; publish it with `platform.ingress`, behind your authentication. A
+disconnected site installs it from the core bundle: [airgap.md, Python SDK](docs/airgap.md#python-sdk-optional).
 
 ## Upgrade and rollback
 
