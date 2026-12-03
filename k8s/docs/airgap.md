@@ -6,6 +6,8 @@ needs the internet. Nodes pull only from your registry. For a first test on a si
 
 DeepMedChem supplies the selected library and model media, two private OCI image layouts and a Kubernetes kit, and separately the transfer location, the database releases, checksums for the kit, chart, release file and core manifest, and the licence file. Your Artifactory credentials and cluster credentials stay with your team.
 
+These media hold only the stock catalogues you selected and the model. Synthon libraries are never delivered as readable files: they arrive separately as encrypted `.dmch` packages with the protected add-on, see [cluster-install/README.md](cluster-install/README.md).
+
 | Host | Needs |
 |---|---|
 | Connected (to export the images yourself, or to download the PyYAML wheel) | AWS CLI and [crane](https://github.com/google/go-containerregistry) for the export, Python 3.9+ with PyYAML |
@@ -89,6 +91,7 @@ installs, is `releases/<database_id>/<release_id>/` and `models/<manifest sha256
 
 Extract the core bundle, or just `SHA256SUMS`, `payload/models` and the `payload/releases`
 folders you selected (and `sdk` for the [Python SDK](#python-sdk-optional)). Nothing on the media is executed.
+The bundle holds the selected stock catalogues and the model only, no synthon libraries.
 
 **With a Job**, when the bundle is in a folder on one node (here `/srv/cheese-core`). Name that
 node in `site.yaml` as `offline.importNode`:
