@@ -183,6 +183,10 @@ render offline-import "$off_chart" "${offline[@]}" --set offline.importMedia=/sr
 offline_node=("${offline[@]}" --set platform.licence.clusterBound=false --set offline.importNode= \
   --set-string 'platform.nodeSelector.kubernetes\.io/hostname=node-1')
 render offline-node "$off_chart" "${offline_node[@]}"
+# The trial site.yaml as airgap.md describes it: no platform.licence, networkPolicy.apiServer or offline.importNode.
+printf '%s\n' 'onprem: {registry: registry.example.com/cheese}' 'platform:' \
+  '  nodeSelector: {kubernetes.io/hostname: node-1}' '  libraries: {mcule-aa-in-stock: {enabled: true}}' >"$work/site-trial.yaml"
+render offline-trial "$off_chart" -f "$work/pkg/values-offline.yaml" -f "$work/site-trial.yaml"
 render offline-node-identity "$off_chart" "${offline_node[@]}" --set offline.identityProbe=true --show-only templates/offline-identity.yaml
 render offline-node-import "$off_chart" "${offline_node[@]}" --set offline.importMedia=/srv/core --set offline.trustedDigest=$digest \
   --show-only templates/offline-import.yaml

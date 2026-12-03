@@ -297,7 +297,7 @@ Without the CronJob, recreate `cheese-ecr-pull` as in [The three Secrets](#the-t
 | Memory | `platform.resources`: memory request must equal the limit (the render enforces it), so the API is the last pod evicted. Size: [docs/v2-system-requirements.md](../docs/v2-system-requirements.md) |
 | Warm cache | `platform.cache.type: pvc` keeps the model snapshot and indexes across restarts; requires `strategy: Recreate` |
 | Replicas | `platform.replicas` (default 1). Each replica needs `platform.resources`. Across nodes: a licence that does not pin a node (licence key or cluster licence file), and the data claim (and the state claim, with the agent) readable on each node: `ReadWriteMany` or `ReadOnlyMany` |
-| Pod Security | Everything fits `baseline`. `restricted` fits except the root init containers that hand a folder to the service user (release sync, licence agent, cache PVC). Disable them (`releaseSync.prepareDataDir`, `licensingAgent.prepareDataDir.enabled`) if you prepare the folders yourself. A one-node licence file mounts the node's `/etc/machine-id`, which needs `privileged`; the other licences mount nothing from the host |
+| Pod Security | Everything fits `baseline`. `restricted` fits except the root init containers that hand a folder to the service user (release sync, licence agent, cache PVC). Disable them (`releaseSync.prepareDataDir`, `licensingAgent.prepareDataDir.enabled`) if you prepare the folders yourself. With a one-node licence file, `values-offline.yaml` mounts the node's `/etc/machine-id`, which needs `privileged`; the other licences mount nothing from the host |
 
 ## Troubleshooting
 

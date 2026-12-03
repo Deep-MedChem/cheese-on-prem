@@ -8,7 +8,7 @@ DeepMedChem supplies the selected library and model media, two private OCI image
 
 | Host | Needs |
 |---|---|
-| Connected (only to export the images yourself) | AWS CLI, [crane](https://github.com/google/go-containerregistry), Python 3.9+ with PyYAML |
+| Connected (to export the images yourself, or to download the PyYAML wheel) | AWS CLI and [crane](https://github.com/google/go-containerregistry) for the export, Python 3.9+ with PyYAML |
 | Site | kubectl, Helm, crane, Python 3.9+ with PyYAML |
 
 PyYAML is needed by `transfer-images` only. Without a site package mirror, carry the wheel for the
@@ -27,12 +27,14 @@ storage administrators populate the PVC directly and skip the Job.
 echo "<package sha256>  cheese-k8s-2026.12.0.tar.gz" | sha256sum -c -
 tar -xzf cheese-k8s-2026.12.0.tar.gz && cd cheese-k8s-2026.12.0 && sha256sum -c --quiet SHA256SUMS
 kubectl get nodes -L kubernetes.io/hostname
-cp site.example.yaml site.yaml                # registry, libraries, Kubernetes API addresses (step 5)
+cp site.example.yaml site.yaml                # registry, libraries, import node, Kubernetes API addresses
 CHART=(cheese cheese-2026.12.0.tgz -n cheese -f values-offline.yaml -f site.yaml)
 KUBE_VERSION=$(kubectl version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')
 helm template "${CHART[@]}" --kube-version "$KUBE_VERSION" > rendered.yaml   # the data pins the import reads
 ```
 
+The chart refuses to render until `networkPolicy.apiServer.egressTo` in `site.yaml` lists the
+Kubernetes API addresses: the two commands under [Cluster licence](#cluster-licence) print them.
 Every command below uses `CHART` and `rendered.yaml`. Render again whenever `site.yaml` or the
 chart changes. Memory sizing is in the release notes; set `platform.resources` in `site.yaml`,
 with the memory request equal to the memory limit (the chart refuses to render otherwise).
@@ -188,7 +190,7 @@ For a first test, DeepMedChem can issue a file for a single node instead. The AP
 that node, with one replica. If the node is drained, replaced or reinstalled, the API does not
 start until a file for its new node is installed. Use it to evaluate, not to run CHEESE.
 
-In `site.yaml`, leave out `platform.licence`, `networkPolicy.apiServer` and `offline.importNode`,
+In `site.yaml`, remove `platform.licence`, `networkPolicy.apiServer` and `offline.importNode`,
 and pin the node:
 
 ```yaml
@@ -208,9 +210,13 @@ kubectl -n cheese wait --for=condition=complete "$JOB" --timeout=30m
 kubectl -n cheese logs "$JOB"
 ```
 
-Store the returned file in the same Secret as above. **To move to the cluster licence**, set
-`site.yaml` as in [Cluster licence](#cluster-licence), render, store the new file and run
-`helm upgrade` (step 6).
+Store the returned file in the same Secret as above. A replaced or reinstalled node has a new
+identity: change `nodeSelector` in `site.yaml`, render, read the identity again, store the new
+file and run `helm upgrade "${CHART[@]}" --wait --timeout 2h`.
+
+**To move to the cluster licence**, remove `platform.nodeSelector` from `site.yaml` and set it as
+in [Cluster licence](#cluster-licence). Render, store the new file and run the same `helm upgrade`.
+With the `nodeSelector` left in, the API stays on that one node.
 
 ## 6. Install and verify
 

@@ -12,7 +12,8 @@ volume (airgap.md, top).
 SITE=(--context "$KUBE_CONTEXT" --namespace cheese)
 
 ./site-install identity "${SITE[@]}" > reply.txt        # 1. send reply.txt (the cluster ID) to DeepMedChem;
-                                                        #    add the networkPolicy lines it prints to site.yaml
+                                                        #    replace the networkPolicy block in site.yaml
+                                                        #    with the lines it prints
 
 ./site-install deploy "${SITE[@]}" --license license.json \
   --media /srv/cheese-core --core-digest sha256:<core digest>   # 2. import, install, verify
@@ -32,7 +33,7 @@ reports the node's identity, and `--media` is on that node.
 | Roll back | `helm rollback`, see airgap.md |
 
 Each run applies `site.yaml` as the complete configuration: values set any other way are dropped.
-It checks that the licence is for this cluster, and stores the licence only with `--license`, never replaces a different one without
+It checks that a cluster licence names this cluster (a one-node file is checked by the API when it starts), and stores the licence only with `--license`, never replaces a different one without
 `--replace-license`, and deletes nothing. The API is unavailable while its libraries load.
 
 **After an error**, fix the cause and repeat the command. Imported data is verified again, not

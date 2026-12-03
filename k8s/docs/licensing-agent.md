@@ -194,6 +194,7 @@ drop its retry backoff while the licence on disk stays valid for ~30 days.
 | agent: `403 … /namespaces/kube-system` | Role/RoleBinding missing, or another ServiceAccount | check `licensingAgent.rbac.create` / `serviceAccount.name`; try `rbac.scope: cluster` |
 | platform: `License in … uses schema 3, which this image does not support` | a cluster licence file on an image older than cluster licence files | update the image |
 | platform: `… is bound to Kubernetes cluster X, but this is Kubernetes cluster Y` | a cluster licence file for another (or a rebuilt) cluster | send DeepMedChem the UID it prints |
+| platform: `… was issued for a different machine (fingerprint mismatch)` | a one-node licence file, and the API runs on another node or the node was replaced or reinstalled | pin `platform.nodeSelector` to the licensed node, or send DeepMedChem the new node's identity |
 | platform: `… has no service account token` | `platform.licence.clusterBound` is off | set it; the chart then mounts a token |
 | platform: `… may not read the kube-system namespace (403 Forbidden)` | the platform Role is missing | check `platform.rbac.create`; try `platform.rbac.scope: cluster` |
 | platform: `… Kubernetes API at … could not be reached` / `was refused` | a NetworkPolicy blocks it | list the API server addresses in `networkPolicy.apiServer.egressTo` |

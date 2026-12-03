@@ -37,7 +37,7 @@ answers only after loading; the 2-hour startup probe covers that. Readiness stay
 | `/data/models` | data claim, `subPath: models` | ro |
 | `/licenses/agent` | state claim, `subPath: licensing` (agent on) | ro |
 | `/licenses/v0` | Secret `platform.licence.existingSecret` (licence file) | ro |
-| `/licenses/host-id` | the node's `/etc/machine-id` (one-node licence file) | ro |
+| `/licenses/host-id` | the node's `/etc/machine-id` (offline, one-node licence file) | ro |
 | `/var/run/secrets/kubernetes.io/serviceaccount` | token of ServiceAccount `cheese-platform` (`platform.licence.clusterBound`) | ro |
 | `/var/cache/dmc-platform` | `emptyDir` (or PVC: `platform.cache.type: pvc`) | rw |
 | `/var/lib/dmc-platform`, `/tmp` | `emptyDir` | rw |
@@ -53,7 +53,7 @@ The root filesystem is read-only.
 | `MODEL_ROOT=/data/models/<sha256>`, `MODEL_MANIFEST_SHA256` | release `models[]` (`platform.modelId`) |
 | `RELEASE_PUBLIC_KEY_B64` | `platform.releasePublicKeyB64`, checked against the release's data-signing key sha256 |
 | `DMC_LICENSE_V1_FILE` / `DMC_LICENSE_FILE` | licence agent / offline licence Secret |
-| `DMC_HOST_ID_FILE` | one-node licence file |
+| `DMC_HOST_ID_FILE` | offline with a one-node licence file |
 | `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` | Kubernetes; a cluster licence file is checked through that address |
 
 The product name and the licence public keys are compiled into the image.
