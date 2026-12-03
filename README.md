@@ -14,6 +14,8 @@ that matches your infrastructure — each is self-contained and has its own guid
 
 ## Choose your install
 
+**Received a protected Kubernetes delivery?** Start with [Install CHEESE on your Kubernetes cluster](k8s/docs/cluster-install/README.md). Your handoff identifies the licence mode and release. The prerequisites below describe other delivery options.
+
 | | Install | Guide | Use it when |
 |---|---|---|---|
 | <kbd>🐳 compose</kbd> | **Docker Compose on a single host** | **[docs/compose-install.md](docs/compose-install.md)** | The standard install. You have a VM or physical server and want the whole platform running with one command. Start here unless you specifically need Kubernetes. |
@@ -29,7 +31,7 @@ CHEESE V2 hardware, disk and network sizing, for a single host or a cluster:
 
 ---
 
-## What you need, whichever install you choose
+## What you need for the Classic Docker Compose installation
 
 ### <kbd>🔑 credentials</kbd> One AWS access key
 
@@ -45,11 +47,11 @@ images and databases you are already licensed for.
 
 The product images verify a licence file at startup. After your first image pull
 you generate a key, send it to us, and we return the licence file. The Compose
-guide walks through this; on Kubernetes it is supplied as a Secret.
+guide walks through this.
 
 ### <kbd>🌐 network</kbd> Outbound HTTPS to AWS
 
-Both installs need outbound HTTPS to AWS in `us-east-1` — Elastic Container
+The installer needs outbound HTTPS to AWS in `us-east-1` — Elastic Container
 Registry for the images, S3 for the databases. **No inbound access is required**,
 and nothing phones home during normal operation.
 
