@@ -71,6 +71,35 @@ render released-cluster-scope "$work/rel" "${minimal[@]}" "${cluster[@]}" --set 
 render released-cluster-no-policy "$work/rel" "${minimal[@]}" "${cluster[@]}" --set networkPolicy.enabled=false \
   --set networkPolicy.apiServer.egressTo=null
 render cluster-rbac "$work/rel" "${minimal[@]}" "${cluster[@]}" --show-only templates/platform-rbac.yaml
+connected=(--set platform.licence.connectedProtected=true --set data.stateClaim=licence-state
+  --set releaseSync.enabled=false --set licensingAgent.prepareDataDir.enabled=false
+  --set licensingAgent.image.digest="sha256:$(printf 'a%.0s' $(seq 64))" "${api_egress[@]}"
+  --set 'networkPolicy.licensingAgent.egressTo[0].ipBlock.cidr=192.0.2.2/32')
+render released-protected-connected "$work/rel" "${minimal[@]}" "${connected[@]}"
+expect_fail connected-usage "leaves usage forwarding disabled" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set licensingAgent.usageCountersPath=counters.json
+expect_fail connected-shared-state "separate prepared state claim" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set data.stateClaim=
+expect_fail connected-wide-egress "must name individual" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.licensingAgent.egressTo[0].ipBlock.cidr=0.0.0.0/0'
+expect_fail connected-ipv6-range "must name individual" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.licensingAgent.egressTo[0].ipBlock.cidr=2000::/32'
+expect_fail connected-api-ports-empty "needs networkPolicy.apiServer.egressPorts" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set networkPolicy.apiServer.egressPorts=null
+expect_fail connected-api-ports-other "allows only ports 443 and 6443" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.apiServer.egressPorts={443,5432}'
+expect_fail connected-dns-empty "needs networkPolicy.dns" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set networkPolicy.dns=null
+expect_fail connected-dns-wide "must name one DNS address" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.dns[0].ipBlock.cidr=0.0.0.0/0'
+render released-protected-connected-ipv6 "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.licensingAgent.egressTo[0].ipBlock.cidr=2001:db8::2/128' --set 'networkPolicy.dns[0].ipBlock.cidr=10.96.0.10/32'
+if grep -Fq 'args: ["--help"]' "$work/released-protected-connected.yaml" &&
+   grep -Fq 'cidr: 192.0.2.2/32' "$work/released-protected-connected.yaml"; then
+  pass "raw connected protected API stays dark"
+else
+  bad "raw connected protected API must stay dark"
+fi
 # The README's site-values example (Install, 2. Your values), placeholders filled in.
 agent_digest="sha256:$(printf 'a%.0s' $(seq 64))"
 awk '/^# my-site.yaml$/{f=1} f&&/^```$/{exit} f' "$here/../README.md" \
@@ -80,7 +109,7 @@ if grep -q "dmch-licensing-agent@$agent_digest" "$work/readme-site.yaml" && grep
   pass "readme site values applied"; else bad "readme site values applied"; fi
 
 for name in released-minimal released-upgrade released-defaults released-options quickstart readme-site \
-  released-cluster released-cluster-scope released-cluster-no-policy; do
+  released-cluster released-cluster-scope released-cluster-no-policy released-protected-connected; do
   if $KUBECONFORM -strict -summary -kubernetes-version "$KUBE_VERSION" <"$work/$name.yaml" >"$work/kc.out" 2>&1; then
     pass "kubeconform $name"
   else

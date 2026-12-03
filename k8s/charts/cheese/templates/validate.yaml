@@ -15,6 +15,55 @@
 {{- fail "licensingAgent.image.source is gone: set licensingAgent.image.{registry,repository,tag} instead" -}}
 {{- end -}}
 {{- $_ := include "cheese.release" . -}}
+{{- if .Values.platform.licence.connectedProtected }}
+{{- $la := .Values.licensingAgent }}
+{{- if or .Values.offline.enabled .Values.platform.licence.clusterBound .Values.platform.licence.existingSecret }}
+{{- fail "connected protected licensing requires the online agent and does not use offline licence settings" }}
+{{- end }}
+{{- if or (not $la.enabled) (not $la.secret.existingSecret) $la.secret.licenseKey $la.usageCountersPath }}
+{{- fail "connected protected licensing requires an existing agent Secret and leaves usage forwarding disabled" }}
+{{- end }}
+{{- if or $la.prepareDataDir.enabled (not .Values.data.stateClaim) (eq .Values.data.stateClaim (include "cheese.dataClaimName" .)) }}
+{{- fail "connected protected licensing requires a separate prepared state claim and disables the root init container" }}
+{{- end }}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $la.image.digest) }}
+{{- fail "connected protected licensing requires an approved licensingAgent.image.digest" }}
+{{- end }}
+{{- if or .Values.releaseSync.enabled (not .Values.networkPolicy.enabled) (not .Values.networkPolicy.licensingAgent.egressTo) }}
+{{- fail "connected protected licensing requires network policies with explicit agent egress and release sync disabled" }}
+{{- end }}
+{{- if not (regexMatch "^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$" $la.serverUrl) }}
+{{- fail "connected protected licensing needs an HTTPS licensing origin on port 443" }}
+{{- end }}
+{{- /* One address per entry: /32 only on IPv4 and /128 only on IPv6 (an IPv6 /32 is 2^96 addresses). */}}
+{{- $single := `^(([0-9]{1,3}\.){3}[0-9]{1,3}/32|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*/128)$` }}
+{{- range concat .Values.networkPolicy.apiServer.egressTo .Values.networkPolicy.licensingAgent.egressTo }}
+{{- $ip := .ipBlock | default dict }}
+{{- if or (ne (len .) 1) (ne (len $ip) 1) (not (regexMatch $single ($ip.cidr | default ""))) }}
+{{- fail "connected protected egress must name individual Kubernetes API and licensing IP addresses" }}
+{{- end }}
+{{- end }}
+{{- if not .Values.networkPolicy.apiServer.egressPorts }}
+{{- fail "connected protected licensing needs networkPolicy.apiServer.egressPorts: 443, 6443 or both (an empty list allows every port)" }}
+{{- end }}
+{{- range .Values.networkPolicy.apiServer.egressPorts }}
+{{- if not (has (int .) (list 443 6443)) }}
+{{- fail "connected protected licensing allows only ports 443 and 6443 in networkPolicy.apiServer.egressPorts" }}
+{{- end }}
+{{- end }}
+{{- if not .Values.networkPolicy.dns }}
+{{- fail "connected protected licensing needs networkPolicy.dns: the cluster DNS pods (an empty list allows every destination on port 53)" }}
+{{- end }}
+{{- range .Values.networkPolicy.dns }}
+{{- if hasKey . "ipBlock" }}
+{{- if or (ne (len .) 1) (ne (len .ipBlock) 1) (not (regexMatch $single (.ipBlock.cidr | default ""))) }}
+{{- fail "connected protected licensing: a networkPolicy.dns ipBlock must name one DNS address" }}
+{{- end }}
+{{- else if not (or (hasKey . "namespaceSelector") (hasKey . "podSelector")) }}
+{{- fail "connected protected licensing: each networkPolicy.dns entry needs a namespaceSelector, a podSelector or a single-address ipBlock" }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if .Values.offline.enabled }}
 {{- if not (include "cheese.isRelease" .) }}{{ fail "offline install requires a packaged release.yaml" }}{{ end }}
 {{- if or .Values.releaseSync.enabled .Values.licensingAgent.enabled (not .Values.networkPolicy.enabled) }}{{ fail "offline install requires releaseSync and licensingAgent off and networkPolicy on" }}{{ end }}

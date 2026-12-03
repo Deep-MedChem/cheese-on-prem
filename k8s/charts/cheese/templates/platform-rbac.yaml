@@ -1,4 +1,4 @@
-{{- if .Values.platform.licence.clusterBound -}}
+{{- if or .Values.platform.licence.clusterBound .Values.platform.licence.connectedProtected -}}
 {{- /*
 API identity with a cluster licence file. Its only permission: `get` the
 kube-system Namespace, whose UID the licence names. rbac.create=false: wire it yourself.

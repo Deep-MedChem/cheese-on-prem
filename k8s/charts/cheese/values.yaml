@@ -87,8 +87,9 @@ platform:
     existingSecret: ""                     # Secret with the offline licence file
     key: license.json                      # key inside that Secret
     clusterBound: false                    # cluster licence file: the API reads the kube-system UID (serviceAccount, rbac, networkPolicy.apiServer)
+    connectedProtected: false              # protected add-on with a licence key only: agent lease plus a separate data grant
 
-  # With licence.clusterBound only: the API's identity for that one read.
+  # With licence.clusterBound or licence.connectedProtected: the API's identity for that one read.
   serviceAccount:
     create: true
     name: ""                               # "" → cheese-platform
@@ -353,7 +354,7 @@ networkPolicy:
   licensingAgent:
     egressTo: [{ ipBlock: { cidr: 0.0.0.0/0 } }]   # licensing server + Kubernetes API
     egressPorts: [443, 6443]
-  # The API's only egress, with platform.licence.clusterBound. Required then: the
+  # The API's only egress with cluster binding. Required then: the
   # kubernetes Service IP and the API server addresses (site-install identity prints them).
   apiServer:
     egressTo: []                           # [{ ipBlock: { cidr: 10.96.0.1/32 } }, …]

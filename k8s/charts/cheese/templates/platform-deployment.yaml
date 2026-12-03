@@ -4,7 +4,7 @@
 {{- $model := include "cheese.model" . | fromJson -}}
 {{- $la := .Values.licensingAgent -}}
 {{- $stateVol := include "cheese.stateVolumeName" . -}}
-{{- $clusterBound := $p.licence.clusterBound -}}
+{{- $clusterBound := or $p.licence.clusterBound $p.licence.connectedProtected -}}
 {{- $hostId := and .Values.offline.enabled (not $clusterBound) -}}
 {{- $replicas := int $p.replicas -}}
 {{- /* Guards. */ -}}
@@ -26,7 +26,7 @@
 {{- fail "platform needs a licence: set licensingAgent.enabled=true (licence key) or platform.licence.existingSecret (licence file)" -}}
 {{- end -}}
 {{- if $clusterBound -}}
-{{- if not $p.licence.existingSecret }}{{ fail "platform.licence.clusterBound needs platform.licence.existingSecret: the Secret holding the cluster licence file" }}{{ end -}}
+{{- if and $p.licence.clusterBound (not $p.licence.existingSecret) }}{{ fail "platform.licence.clusterBound needs platform.licence.existingSecret: the Secret holding the cluster licence file" }}{{ end -}}
 {{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.apiServer.egressTo) -}}
 {{- fail "platform.licence.clusterBound needs networkPolicy.apiServer.egressTo: the kubernetes Service IP and the API server addresses, as ipBlocks (site-install identity prints them; kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes)" -}}
 {{- end -}}
@@ -152,7 +152,10 @@ spec:
         - name: platform
           image: {{ include "cheese.image" (list $root $p.image "dmc-platform-backend") | quote }}
           imagePullPolicy: {{ $p.image.pullPolicy }}
-          {{- if $root.Values.offline.enabled }}
+          {{- if $p.licence.connectedProtected }}
+          # This raw chart stays dark until the protected renderer replaces the command.
+          args: ["--help"]
+          {{- else if $root.Values.offline.enabled }}
           args: ["serve"]
           {{- end }}
           ports:

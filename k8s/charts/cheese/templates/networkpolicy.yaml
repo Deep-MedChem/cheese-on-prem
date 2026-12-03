@@ -24,7 +24,7 @@ spec:
         {{- if .Values.platform.ingress.enabled }}
         {{- toYaml $np.ingressFrom | nindent 8 }}
         {{- end }}
-  {{- if .Values.platform.licence.clusterBound }}
+  {{- if or .Values.platform.licence.clusterBound .Values.platform.licence.connectedProtected }}
   egress:
     - ports:
         {{- range $np.apiServer.egressPorts }}
@@ -83,12 +83,25 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress: []
   egress:
+    {{- if .Values.platform.licence.connectedProtected }}
+    - ports:
+        {{- range $np.apiServer.egressPorts }}
+        - { port: {{ . }}, protocol: TCP }
+        {{- end }}
+      to:
+        {{- toYaml $np.apiServer.egressTo | nindent 8 }}
+    - ports:
+        - { port: 443, protocol: TCP }
+      to:
+        {{- toYaml $np.licensingAgent.egressTo | nindent 8 }}
+    {{- else }}
     - ports:
         {{- range $np.licensingAgent.egressPorts }}
         - { port: {{ . }}, protocol: TCP }
         {{- end }}
       to:
         {{- toYaml $np.licensingAgent.egressTo | nindent 8 }}
+    {{- end }}
     - ports:
         - { port: 53, protocol: UDP }
         - { port: 53, protocol: TCP }

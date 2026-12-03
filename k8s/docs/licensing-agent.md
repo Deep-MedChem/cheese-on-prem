@@ -63,6 +63,12 @@ For usage counts or diagnostics, use the [local reviewable report](support.md).
 The chart's default NetworkPolicy allows outbound TCP 443 and 6443 by address range. Use site egress controls
 to allow the licensing service and the internal Kubernetes API when approval names specific destinations.
 
+The connected protected add-on uses the opt-in `platform.licence.connectedProtected` profile. It requires
+a pre-existing key Secret, a digest-pinned agent image and a separate prepared state claim. It also
+requires explicit per-address allowlists, with distinct rules for the agent's external HTTPS and the
+internal Kubernetes API. The raw platform chart stays dark until the protected add-on selects
+the connected runtime. Use the connected add-on's approved activation and grant procedure.
+
 ### One licence per cluster
 
 The fingerprint is the UID of the `kube-system` namespace. It never changes, so
