@@ -1,6 +1,6 @@
 # CHEESE on Kubernetes
 
-For a protected delivery with a cluster licence, start with the [customer installation guide](docs/cluster-install/README.md) and the site-specific 1Password handoff.
+For a protected delivery with a cluster licence, start with the [customer installation guide](docs/cluster-install/README.md) and the site-specific 1Password handoff. Run `./cheese --help` in the verified kit. Prefer a cluster-bound licence on Kubernetes so replacements can run on another worker.
 
 One Helm chart, `charts/cheese`, runs the CHEESE search platform in your
 cluster: the search API, the search UI, the licence agent and a job that fetches

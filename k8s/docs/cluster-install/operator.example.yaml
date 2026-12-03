@@ -1,0 +1,25 @@
+# Copy outside the unpacked kit as operator.yaml. Paths are relative to that file.
+# Your delivery contact supplies the signed release pins, full roster and matched add-on.
+context: site-production
+namespace: cheese
+cluster_uid: "<UID from cheese identity>"
+url: https://cheese.example.org
+addon: ./protected-addon
+values: ./site-protected.yaml
+import_values: ./site-stock-import.yaml
+profile: ./profile.json
+profile_sha256: "<64 hex digits from the handoff>"
+runtime_image: "registry.example.org/cheese/api@sha256:<approved digest>"
+libraries:
+  mcule-aa-in-stock: "<approved release>"
+  # Add EVERY other selected stock and protected library.
+grant: ./private/grant.json
+recipient_key: ./private/recipient.pem
+publisher_key: ./publisher.pem
+grant_issuer_key: ./grant-issuer.pem
+
+# Offline cluster file (platform.licence.clusterBound: true)
+cluster_licence: ./private/license.json
+# For connected licensing (platform.licence.connectedProtected: true),
+# remove cluster_licence and supply the approved policy instead.
+# connected_policy: ./connected.json

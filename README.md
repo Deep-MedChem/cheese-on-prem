@@ -14,7 +14,7 @@ that matches your infrastructure — each is self-contained and has its own guid
 
 ## Choose your install
 
-**Received a protected Kubernetes delivery?** Start with [Install CHEESE on your Kubernetes cluster](k8s/docs/cluster-install/README.md). Your handoff identifies the licence mode and release. The prerequisites below describe other delivery options.
+**Received a protected Kubernetes delivery?** Start with [Install CHEESE on your Kubernetes cluster](k8s/docs/cluster-install/README.md). Use the kit’s Kubernetes `./cheese` CLI and request a cluster-bound licence. Your handoff identifies the offline or licensing-HTTPS mode and release. The prerequisites below describe other delivery options.
 
 | | Install | Guide | Use it when |
 |---|---|---|---|
