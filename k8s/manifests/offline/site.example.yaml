@@ -2,11 +2,13 @@
 onprem:
   registry: registry.example.com/cheese     # site registry, plus a repository key if it needs one
 platform:
-  nodeSelector:
-    kubernetes.io/hostname: node-1          # the licensed node
-  # Cluster licence instead: drop nodeSelector, set the lines below and
-  # networkPolicy.apiServer.egressTo (airgap.md, Cluster licence).
-  # licence: { clusterBound: true }
+  licence: { clusterBound: true }           # one-node trial instead: airgap.md, One-node trial
   libraries:                                # database_ids from the release notes
     mcule-aa-in-stock: { enabled: true }
     vast-2026-h2: { enabled: true }
+networkPolicy:
+  apiServer:
+    egressTo: []                            # required: Kubernetes API addresses, one /32 each;
+                                            # site-install identity prints them (airgap.md, Cluster licence)
+offline:
+  importNode: node-1                        # the node holding the media, for the import Job

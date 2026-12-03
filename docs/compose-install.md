@@ -20,7 +20,10 @@ deploying onto an existing Kubernetes cluster, this is the one you want.
 
 - A physical or virtual machine with Ubuntu 24.
 - git
-- Docker; the unix user must be a member of the `docker` group (check by running `docker ps`).
+- Docker, usable by the unix user that installs CHEESE: `docker ps` must work
+  without `sudo`. The usual way is membership of the `docker` group, which gives
+  that user root-level access to the host; the installer offers it and does
+  nothing unless you say yes. Log out and back in afterwards.
 - The **AWS CLI v2** (`aws --version`). CHEESE uses it to authenticate to the
   image registry and to download the indexed databases. Install it with
   `bash install/install-aws-cli.sh` if you don't have it — use AWS's own
@@ -157,8 +160,17 @@ cheese uninstall
 
 Following the prompts, you chose to delete all or either of:
 - cheese environment
-- cheese images
+- cheese images: the Classic images this installation uses, listed before the
+  questions, including the ones `cheese update-images` pulled. They are kept
+  unless you answer `y`. A second Classic installation on the host uses some or
+  all of the same images, on any channel, so answer `y` only on a host with no
+  other CHEESE Classic installation. Older pulls and CHEESE V2 images always
+  stay; the command says how many it left.
 - cheese scripts
+
+If Docker does not answer, an image cannot be removed, or the command cannot read
+this installation's `docker-compose.yml`, `cheese uninstall` exits with an error
+and keeps the configuration and the scripts, so you can run it again.
 
 ## What's under the hood
 

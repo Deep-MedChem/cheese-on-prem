@@ -227,7 +227,7 @@ class Site:
                              f"this cluster is {self.cluster_id()}")
         elif "ID" in licence:
             if self.cluster_bound:
-                raise Failed(f"{self.args.license} is a machine licence for one node: remove "
+                raise Failed(f"{self.args.license} is a one-node licence: remove "
                              "platform.licence.clusterBound from site.yaml and pin platform.nodeSelector, "
                              "or ask DeepMedChem for a cluster licence")
         else:
@@ -281,12 +281,21 @@ class Site:
         found = self.items("pods", "-l", label + (f",app.kubernetes.io/component={component}" if component else ""))
         return [p for p in found if "deletionTimestamp" not in p["metadata"]]
 
-    def restart_for_license(self):
-        """Pods read the licence at start: restart one that is older than the Secret's last write."""
+    def restart_for_license(self, stored):
+        """Pods read the licence at start: restart one that started before the Secret's last write.
+
+        Kubernetes timestamps have one-second resolution, and a first install writes the Secret
+        and creates the pod within the same second. Equal times therefore prove nothing: a pod
+        this run found when it stored the licence is older, a pod of an earlier run is older
+        only if its time is. Counting equal times as older restarted the API, and reloaded
+        every library, when the first deploy command was simply repeated."""
         if self.args.license:
-            secret = self.get("secret", self.license, "--show-managed-fields")
-            written = max(f["time"] for f in secret["metadata"]["managedFields"])
-            if any(p["metadata"]["creationTimestamp"] <= written for p in self.pods("platform")):
+            pods = self.pods("platform")
+            if not stored:
+                secret = self.get("secret", self.license, "--show-managed-fields")
+                written = max(f["time"] for f in secret["metadata"]["managedFields"])
+                pods = [p for p in pods if p["metadata"]["creationTimestamp"] < written]
+            if pods:
                 say("restarting the API with the new licence")
                 self.kube("rollout", "restart", "deployment/cheese-platform")
 
@@ -346,7 +355,9 @@ class Site:
 
     def deploy(self):
         self.preflight()
-        history = json.loads(self.run(self.helm + ["list", "--all", "--filter", "^cheese$", "-o", "json"]))
+        # Every status by name: Helm 3 lists only deployed and failed by default, and Helm 4.3 has no --all.
+        states = ["--deployed", "--failed", "--pending", "--superseded", "--uninstalling", "--uninstalled"]
+        history = json.loads(self.run(self.helm + ["list"] + states + ["--filter", "^cheese$", "-o", "json"]))
         if history and history[0]["status"].startswith("pending-"):
             raise Failed(f"Helm revision {history[0]['revision']} is {history[0]['status']}: another deploy is running, or was "
                          "killed. If none is running, see quick-airgap.md, Interrupted deploy")
@@ -357,7 +368,7 @@ class Site:
         if store:
             store()
             say(f"licence stored in Secret {self.license}")
-        self.restart_for_license()
+        self.restart_for_license(bool(store))
         self.upgrade()
         self.verify()
         say(f"CHEESE {self.version} is installed and verified")

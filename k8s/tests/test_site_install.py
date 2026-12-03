@@ -40,6 +40,57 @@ def site(cluster_bound, licence=None, replace=False):
     return s
 
 
+class RestartForLicenceTest(unittest.TestCase):
+    """The API is restarted for a licence it has not read, and not otherwise."""
+
+    WRITTEN = "2026-12-02T18:12:16Z"
+
+    def restarted(self, pod_created, stored=False):
+        s = site(False, licence=Path("license.json"))
+        s.get = mock.Mock(return_value={"metadata": {"managedFields": [{"time": self.WRITTEN}]}})
+        s.pods = mock.Mock(return_value=[{"metadata": {"creationTimestamp": t}} for t in pod_created])
+        s.kube = mock.Mock()
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            s.restart_for_license(stored)
+        return any(call.args[:2] == ("rollout", "restart") for call in s.kube.call_args_list)
+
+    def test_first_install_repeated_does_not_restart(self):
+        # Secret and pod were made in the same second by the first deploy.
+        self.assertFalse(self.restarted([self.WRITTEN]))
+
+    def test_a_pod_older_than_the_stored_licence_is_restarted(self):
+        self.assertTrue(self.restarted(["2026-12-02T18:00:00Z"]))  # an interrupted renewal
+
+    def test_a_pod_newer_than_the_licence_is_left_alone(self):
+        self.assertFalse(self.restarted(["2026-12-02T18:30:00Z"]))
+
+    def test_a_licence_stored_by_this_run_restarts_the_pod_it_found(self):
+        self.assertTrue(self.restarted([self.WRITTEN], stored=True))
+
+    def test_a_first_install_has_no_pod_to_restart(self):
+        self.assertFalse(self.restarted([], stored=True))
+
+    def test_without_a_licence_argument_nothing_is_restarted(self):
+        s = site(False)
+        s.pods, s.kube = mock.Mock(return_value=[{"metadata": {"creationTimestamp": "2026-01-01T00:00:00Z"}}]), mock.Mock()
+        s.restart_for_license(False)
+        s.kube.assert_not_called()
+
+
+class DeployHistoryTest(unittest.TestCase):
+    """A release left pending stops the deploy; the listing works on Helm 3 and 4."""
+
+    def test_a_pending_release_is_refused_without_the_all_flag(self):
+        s = site(True)
+        s.helm, s.preflight = ["helm"], mock.Mock()
+        s.run = mock.Mock(return_value=json.dumps([{"revision": "2", "status": "pending-upgrade"}]))
+        with self.assertRaisesRegex(si.Failed, "pending-upgrade"):
+            s.deploy()
+        command = s.run.call_args.args[0]
+        self.assertNotIn("--all", command)   # Helm 4.3 has no --all
+        self.assertIn("--pending", command)  # not listed by default in Helm 3
+
+
 class LicenceFileTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -72,7 +123,7 @@ class LicenceFileTest(unittest.TestCase):
             site(True, self.cluster(other)).check_license()
 
     def test_machine_licence_on_a_cluster_bound_site_is_refused(self):
-        with self.assertRaisesRegex(si.Failed, "is a machine licence"):
+        with self.assertRaisesRegex(si.Failed, "is a one-node licence"):
             site(True, self.machine()).check_license()
 
     def test_machine_licence_on_a_node_bound_site_is_stored(self):

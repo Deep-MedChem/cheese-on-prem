@@ -1,6 +1,6 @@
 {{- if .Values.licensingAgent.enabled -}}
 {{- /*
-Licence agent (v1): exchanges the DMCH-… key for a signed 30-day licence file
+Licence agent: exchanges the DMCH-… key for a signed 30-day licence file
 and rewrites it daily on the state claim. Single writer: one replica, Recreate.
 Fingerprint: the kube-system Namespace UID (see licensing-agent-rbac.yaml).
 */ -}}

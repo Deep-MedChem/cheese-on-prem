@@ -125,6 +125,8 @@ cheese v2 stop       # removes this stack's containers/networks; data, volumes a
 
 `start` returns once all containers are healthy and both ports answer on the
 host, and the backend reports that its mounted libraries are ready for searches.
+A substructure search of a large catalogue can answer `503 not_ready` (retryable) for a few more
+minutes while its index warms.
 It waits up to two hours by default (the backend's own start period); a set with large synthon spaces needs more than ten minutes. Use `--timeout SEC` to change it. A running update that fails
 this check restores the previous bundle.
 
@@ -351,9 +353,15 @@ is not). It exists for tests only.
 ```
 
 To remove V2 completely: `cheese v2 stop`, then
-`docker volume rm <project>_runtime <project>_cache`,
-`docker rmi cheese-v2/backend:<digest12> cheese-v2/ui:<digest12>` (project and
-digest are shown by `cheese v2 status`), and delete the prefix directory.
+`docker volume rm <project>_runtime <project>_cache`, remove the images and
+delete the prefix directory. The project is shown by `cheese v2 status`. Each
+image has two tags, `cheese-v2/backend:<digest12>` and
+`cheese-v2/transfer-backend:<image digest>` (the same for `ui`), and its space is
+freed only when both are gone:
+
+```bash
+docker rmi $(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^cheese-v2/')
+```
 
 ## 8. Tests
 

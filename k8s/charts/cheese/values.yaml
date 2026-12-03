@@ -81,13 +81,13 @@ platform:
   # data-signing key sha256 when the release names one.
   releasePublicKeyB64: "MCowBQYDK2VwAyEADXA5YNH+a9KBthh5Twaczt3d5EwkmIICSGSbqXE0Agg="
 
-  # Licence. One of: licensingAgent.enabled (v1), or an offline file here: v0 (one
-  # node, pin it with nodeSelector) or, with clusterBound, v1ag (the whole cluster).
+  # Licence. One of: licensingAgent.enabled (licence key), or a licence file here:
+  # with clusterBound, for the whole cluster; without, for one node (pin it with nodeSelector).
   licence:
     existingSecret: ""                     # Secret with the offline licence file
     key: license.json                      # key inside that Secret
-    clusterBound: false                    # v1ag: the API reads the kube-system UID (serviceAccount, rbac, networkPolicy.apiServer)
-    connectedProtected: false             # protected v1 add-on only: online agent lease plus a separate data grant
+    clusterBound: false                    # cluster licence file: the API reads the kube-system UID (serviceAccount, rbac, networkPolicy.apiServer)
+    connectedProtected: false              # protected add-on with a licence key only: agent lease plus a separate data grant
 
   # With licence.clusterBound or licence.connectedProtected: the API's identity for that one read.
   serviceAccount:
@@ -277,7 +277,7 @@ releaseSync:
     limits:   { cpu: "2", memory: 1Gi }
 
 # =============================================================================
-# licensingAgent: v1 licensing (renews a 30-day licence file daily)
+# licensingAgent: licence key (renews a 30-day licence file daily)
 # =============================================================================
 licensingAgent:
   enabled: false

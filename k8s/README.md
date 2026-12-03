@@ -4,15 +4,30 @@ One Helm chart, `charts/cheese`, runs the CHEESE search platform in your
 cluster: the search API, the search UI, the licence agent and a job that fetches
 the search libraries onto your storage.
 
-For an air-gapped site or private Artifactory mirror, follow the [disconnected installation guide](docs/airgap.md). [`site-install`](docs/quick-airgap.md) runs its cluster steps in one or two commands. That profile uses two containers, a preloaded volume and a licence file bound to one node or to the cluster. The connected profile below uses the licensing agent and S3.
+## Contents
 
-## What runs, and what leaves the cluster <kbd>👤 start here</kbd>
+| You want to | Read |
+|---|---|
+| Know what runs and what leaves the cluster | [What runs](#what-runs-and-what-leaves-the-cluster) below; pods, volumes and policies: [docs/architecture.md](docs/architecture.md) |
+| Size the nodes and the volume | [docs/v2-system-requirements.md](../docs/v2-system-requirements.md) |
+| Install on a cluster with outbound HTTPS | [Connected install](#connected-install) below; the short sequence: [docs/partner-deployment.md](docs/partner-deployment.md) |
+| Install on an air-gapped cluster | [docs/airgap.md](docs/airgap.md); the same steps scripted: [docs/quick-airgap.md](docs/quick-airgap.md) |
+| Choose and install the licence | [docs/licensing-agent.md](docs/licensing-agent.md) |
+| Keep image pulls working, or mirror the images | [docs/image-pulls.md](docs/image-pulls.md) |
+| Understand the data volume | [docs/pvc-data-runbook.md](docs/pvc-data-runbook.md) |
+| Move from a test cluster to production | [docs/production-checklist.md](docs/production-checklist.md) |
+| Upgrade, roll back, rotate the AWS key | [Upgrade and rollback](#upgrade-and-rollback), [Rotate the AWS key](#rotate-the-aws-key) below |
+| Look up a setting or an error | [Configuration notes](#configuration-notes), [Troubleshooting](#troubleshooting) below |
+| Send diagnostics to DeepMedChem | [docs/support.md](docs/support.md) |
+| Upgrade from chart 0.x | [Upgrading from chart 0.x](#upgrading-from-chart-0x) below |
+
+## What runs, and what leaves the cluster
 
 | Pod | Image | Talks to |
 |---|---|---|
 | `cheese-platform` (search API, port 8000) | `on-prem/cheese/dmc-platform-backend` | nothing: no egress |
 | `cheese-platform-ui` (search UI + structure editor, port 3000) | `on-prem/cheese/cheese-search-ui` | `cheese-platform`, DNS |
-| `dmch-licensing-agent` (v1 licence) | `on-prem/licensing/dmch-licensing-agent` | the licensing server and the Kubernetes API, HTTPS |
+| `dmch-licensing-agent` (licence key) | `on-prem/licensing/dmch-licensing-agent` | the licensing server and the Kubernetes API, HTTPS |
 | `<release>-release-sync` Job | `aws-cli` | your S3 source, HTTPS |
 
 - **Searches never leave the cluster.** The API has no outbound network; the UI
@@ -21,39 +36,34 @@ For an air-gapped site or private Artifactory mirror, follow the [disconnected i
 - **No accounts, no secrets in the API or UI.** The search-only platform is
   account-free. Anyone who reaches the UI can search; put it behind your
   ingress's authentication if that matters.
-- **Everything is pinned.** A released chart carries `release.yaml`: the image
-  digests, the library releases and the model it was tested with. You choose
+- **Nothing changes unless you upgrade.** A chart version fixes the image
+  digests, the library releases and the model, all checked by hash. You choose
   *which* libraries to serve, never their versions.
 - Hardened pods: non-root (API uid 10001, UI uid 1000), read-only root
   filesystem, all capabilities dropped, `RuntimeDefault` seccomp. Only short init
   containers run as root, to hand a folder on your volume to the service user.
 
-Requirements: Kubernetes ≥ 1.28, Helm 3 or 4, one `ReadWriteOnce` volume (RWX to
-spread pods across nodes), an ingress controller, and memory for the libraries
-you enable (the release notes give the measured peak). The default, 32 GiB, fits
-the full library set; schedule it on a node with ≥ 48 GiB RAM, because a node's
-allocatable memory is less than its RAM. Sizing:
+Requirements (Kubernetes and Helm versions, memory, storage, network):
 [docs/v2-system-requirements.md](../docs/v2-system-requirements.md).
 
-## Install
+## Connected install
+
+Nodes pull the images from DeepMedChem's registry, the libraries come from S3, and
+the licence agent renews the licence over HTTPS. Without outbound HTTPS, follow
+[docs/airgap.md](docs/airgap.md) instead.
 
 ### 0. Check the cluster
 
 ```bash
-kubectl version; helm version                     # Kubernetes ≥ 1.28, Helm 3 or 4
+kubectl version; helm version
 kubectl get storageclass; kubectl get ingressclass
 kubectl get nodes -o custom-columns=NAME:.metadata.name,ARCH:.status.nodeInfo.architecture,MEM:.status.allocatable.memory
 kubectl auth can-i create role -n kube-system     # "no": set licensingAgent.rbac.scope: cluster
 ```
 
-- One node with **allocatable** memory ≥ your libraries' peak (32Gi for the full set).
-- Your network plugin enforces NetworkPolicy (Calico, Cilium, EKS VPC CNI with
-  network policy on); otherwise the API's no-egress rule is not enforced. Test it
-  after the install ([Verify](#verify)).
-- Nodes reach `us-east-1` (ECR, S3, STS), `public.ecr.aws` and the licensing
-  server over HTTPS, unless you mirror ([air-gapped](#air-gapped-clusters)).
-
-Details: [docs/v2-system-requirements.md](../docs/v2-system-requirements.md).
+Compare the output with [docs/v2-system-requirements.md](../docs/v2-system-requirements.md): versions, **allocatable**
+memory, a network plugin that enforces NetworkPolicy (test it after the install,
+[5. Verify](#5-verify)), and outbound HTTPS from the nodes.
 
 ### 1. Credentials
 
@@ -88,7 +98,7 @@ The key alone cannot call ECR or S3: always use the role profile.
 | Secret | Holds | Read by |
 |---|---|---|
 | `cheese-aws-credentials` | the raw AWS key | release sync Job (and the [pull refresher](docs/image-pulls.md#option-3-the-example-cronjob), if you use it) |
-| `cheese-ecr-pull` | an ECR token from the **assumed role**; expires after 12 h | every image pull: keep it fresh, [docs/image-pulls.md](docs/image-pulls.md) |
+| `cheese-ecr-pull` | an ECR token from the **assumed role** | every image pull: keep it fresh, [docs/image-pulls.md](docs/image-pulls.md) |
 | `dmch-license-key` | the `DMCH-…` licence key, never a `DMCH-PP-…` partner token | licence agent |
 
 Secrets are read with `read -rs`: never on screen or in shell history.
@@ -130,7 +140,7 @@ platform:
   libraries:                             # database_ids from the release notes
     mcule-aa-in-stock: { enabled: true }
     vast-2026-h2: { enabled: true }
-  resources:                             # release notes' peak + 4 GiB; request = limit; 32Gi = full set (node ≥ 48 GiB)
+  resources:                             # request = limit; size: docs/v2-system-requirements.md
     requests: { cpu: "4", memory: 32Gi }
     limits:   { memory: 32Gi }
 releaseSync:
@@ -185,7 +195,7 @@ kubectl -n cheese logs -f deploy/dmch-licensing-agent -c agent     # "license fi
 
 | Stage | Expect | Normal duration |
 |---|---|---|
-| licence agent 1/1 | activation, first licence file | < 1 min |
+| licence agent 1/1 | activation, first licence file. Until it exists the API container exits with `No license found` and restarts, usually once | < 1 min |
 | sync Job | `identity: …assumed-role/cheese-onprem-pull/…`, then `fetch` / `ok` per library and the model | your bandwidth: ~60 GiB for the full set |
 | `wait-for-data` | exits when every manifest's sha256 matches | ends with the sync |
 | `platform` Running, not Ready | `/health/ready` answers 503 while libraries load | minutes for small sets, ~30 min for the full set |
@@ -193,7 +203,7 @@ kubectl -n cheese logs -f deploy/dmch-licensing-agent -c agent     # "license fi
 
 The startup probe allows 2 h. **Do not restart a warming pod**: it starts over.
 
-## Verify
+### 5. Verify
 
 ```bash
 kubectl -n cheese get pods                                        # all Ready; sync Job Completed
@@ -225,7 +235,8 @@ kubectl -n cheese exec deploy/cheese-platform -c platform -- python -c \
 ```
 
 The [Python SDK](https://github.com/Deep-MedChem/deepmedchem-python) takes the
-API's base URL; publish it with `platform.ingress`, behind your authentication.
+API's base URL; publish it with `platform.ingress`, behind your authentication. A
+disconnected site installs it from the core bundle: [airgap.md, Python SDK](docs/airgap.md#python-sdk-optional).
 
 ## Upgrade and rollback
 
@@ -279,21 +290,15 @@ Without the CronJob, recreate `cheese-ecr-pull` as in [The three Secrets](#the-t
 |---|---|
 | Storage | `data.existingClaim` (yours) or `deployment.storage` (chart-provisioned, kept on `helm uninstall`). `data.stateClaim` puts the licence state on a separate claim. Layout and air-gapped seeding: [docs/pvc-data-runbook.md](docs/pvc-data-runbook.md) |
 | Library source | `releaseSync.bucket` (required, from DeepMedChem), `.region`; the Job reads `releases/<db>/<release>/` and `models/<id>/<release>/` in place from the bucket root (`.prefix` if a mirror nests them). `.endpointUrl` for an S3-compatible mirror (then `.roleArn: ""` and the mirror's key in the Secret). `releaseSync.enabled: false` if you fill the volume yourself |
-| Licence | v1 agent, a v0 file (one node) or a v1ag file (the cluster, `platform.licence.clusterBound`): [docs/licensing-agent.md](docs/licensing-agent.md) |
+| Licence | the licence agent, a cluster licence file (`platform.licence.clusterBound`) or, for a first test, a one-node licence file: [docs/licensing-agent.md](docs/licensing-agent.md) |
 | Images | `onprem.registry` (a mirror), `onprem.pullSecret`: [docs/image-pulls.md](docs/image-pulls.md); per component `image.digest` (support override). `image.tag` only for an unreleased chart |
 | Network | `networkPolicy.ingressFrom` = your ingress controller (default: namespace `ingress-nginx`; ALB in IP mode: an `ipBlock` with the VPC CIDR). `networkPolicy.enabled: false` to manage policies yourself |
 | API for the Python SDK | `platform.ingress` (off). The API is keyless: publish it only behind your own authentication (ALB OIDC, nginx `auth-url`, IP allow-list) |
 | SSO for the UI | your ingress controller's authentication annotations on `platformUi.ingress.annotations` |
-| Memory | `platform.resources`: memory request must equal the limit (the render enforces it), so the API is the last pod evicted. Default 32Gi (full set, node ≥ 48 GiB) |
+| Memory | `platform.resources`: memory request must equal the limit (the render enforces it), so the API is the last pod evicted. Size: [docs/v2-system-requirements.md](../docs/v2-system-requirements.md) |
 | Warm cache | `platform.cache.type: pvc` keeps the model snapshot and indexes across restarts; requires `strategy: Recreate` |
-| Replicas | `platform.replicas` (default 1). Each replica needs `platform.resources`. Across nodes: a licence that does not pin a node (v1 agent or v1ag), and the data claim (and the state claim, with the agent) readable on each node: `ReadWriteMany` or `ReadOnlyMany` |
-| Pod Security | Everything fits `baseline`. `restricted` fits except the root init containers that hand a folder to the service user (release sync, licence agent, cache PVC). Disable them (`releaseSync.prepareDataDir`, `licensingAgent.prepareDataDir.enabled`) if you prepare the folders yourself. With a v0 file, `values-offline.yaml` mounts the node's `/etc/machine-id`, which needs `privileged`; a v1ag file mounts nothing from the host |
-
-## Air-gapped clusters
-
-Follow [docs/airgap.md](docs/airgap.md): images by digest into your registry, libraries from
-the core bundle onto your volume, a licence file bound to one node or to the cluster. DeepMedChem builds the
-package for it with `scripts/package-offline release.yaml <output dir>`.
+| Replicas | `platform.replicas` (default 1). Each replica needs `platform.resources`. Across nodes: a licence that does not pin a node (licence key or cluster licence file), and the data claim (and the state claim, with the agent) readable on each node: `ReadWriteMany` or `ReadOnlyMany` |
+| Pod Security | Everything fits `baseline`. `restricted` fits except the root init containers that hand a folder to the service user (release sync, licence agent, cache PVC). Disable them (`releaseSync.prepareDataDir`, `licensingAgent.prepareDataDir.enabled`) if you prepare the folders yourself. With a one-node licence file, `values-offline.yaml` mounts the node's `/etc/machine-id`, which needs `privileged`; the other licences mount nothing from the host |
 
 ## Troubleshooting
 
@@ -337,14 +342,14 @@ k8s/
   scripts/                  offline package, image transfer, data import, site check, support bundle
   tests/render.sh           lint, renders, kubeconform and render-guard tests (CI: k8s-chart workflow)
   docs/                     architecture, data volume, image pulls, licensing, production checklist, partner deployment, air-gapped install
-  local-dev/                kind test cluster
+  local-dev/                kind test cluster (cluster config, image and ingress scripts)
   manifests/offline/        air-gapped site values, data claim and egress examples
   manifests/base/           namespace and image-pull Secret examples
   manifests/ecr-refresh/    CronJob that renews the image pull Secret
 ```
 
-A released chart contains `charts/cheese/release.yaml` (format `onprem-release/1`),
-written by the release cut; it is never committed. Without it (a git checkout),
+A released chart contains `charts/cheese/release.yaml` (format `onprem-release/1`).
+Without it (a git checkout),
 set `platform.image.tag`, `platformUi.image.tag` and a `release:` block in your
 values, as `values-quickstart.yaml` does.
 

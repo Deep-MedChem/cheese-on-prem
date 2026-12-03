@@ -787,6 +787,18 @@ class OfflineBundleTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("search libraries did not become ready", result.stderr)
 
+    def test_start_replaces_a_backend_left_by_a_failed_start(self):
+        bundle, digest = self.build(self.payload())
+        self.install(bundle, digest)
+        self.health_servers()
+        self.cheese("start", "--timeout", "20")
+        # The state `cheese v2 start` leaves when the backend refused to run (no
+        # licence yet): the container restarts and stays unhealthy.
+        self.docker_state(stale_backends=[self.project()])
+        result = self.cheese("start", "--timeout", "20")
+        self.assertIn("Replacing the backend container", result.stdout + result.stderr)
+        self.assertEqual(json.loads(self.state.read_text())["stale_backends"], [])
+
     def test_update_of_running_stack_restarts_and_rolls_back_on_failure(self):
         (b1, d1), (b2, d2) = self.build_consistent_update()
         self.install(b1, d1)

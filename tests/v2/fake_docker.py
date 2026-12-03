@@ -8,6 +8,8 @@ No container is ever started.
 
 Knobs (in the state file): "preflight_exit" (exit code of `docker run`),
 "unhealthy_images" (image IDs whose backend reports unhealthy),
+"stale_backends" (projects whose backend container was left failing by an
+earlier start; it stays that way until the container is removed),
 "registry" (ref -> {"id", "labels"} that `docker pull` can fetch),
 "image_meta" (image ID -> {"repo_digests", "labels"} for `image inspect`).
 """
@@ -71,6 +73,10 @@ def compose(state, args):
         env = read_env_file(env_file)
         backend_id = resolve(state, env["CHEESE_V2_BACKEND_IMAGE"])
         projects[project] = {"running": True, "backend_id": backend_id, "env": env}
+    elif command == "rm":
+        # A removed container takes its failed state with it.
+        if project in state.get("stale_backends", []) and "backend" in rest:
+            state["stale_backends"].remove(project)
     elif command == "down":
         if project in projects:
             projects[project]["running"] = False
@@ -162,7 +168,9 @@ def main(args):
         if args[0] == "inspect":
             project, _, service = args[-1].partition("__")
             info = state["projects"].get(project, {})
-            if service == "backend" and info.get("backend_id") in state["unhealthy_images"]:
+            if service == "backend" and project in state.get("stale_backends", []):
+                print("restarting/unhealthy")
+            elif service == "backend" and info.get("backend_id") in state["unhealthy_images"]:
                 print("running/unhealthy")
             else:
                 print("running/healthy")

@@ -266,5 +266,26 @@ clear_stray_cheese_containers() {
   done
 }
 
+# published_url CONTAINER CONTAINER_PORT — the URL a started service answers on,
+# read back from Docker instead of assumed. Ports are published on BIND_ADDR
+# (127.0.0.1 by default), where http://<hostname>:<port> is refused. An address
+# bound to every interface is shown with the host name.
+published_url() {
+  local addr host
+  addr=$(docker port "$1" "$2/tcp" 2>/dev/null | head -n 1)
+  [ -n "$addr" ] || { echo "(not published on a host port)"; return 0; }
+  host="${addr%:*}"
+  case "$host" in 0.0.0.0|"[::]"|"::") host="${IP:-localhost}" ;; esac
+  echo "http://${host}:${addr##*:}"
+}
+
+# local_only_note URL — a hint after a URL that only this host can open.
+local_only_note() {
+  case "$1" in
+    http://127.*|http://localhost:*|"http://[::1]"*)
+      echo "  (this host only; to open it from other machines set BIND_ADDR in cheese-env-file.conf, or use the SSO proxy)" ;;
+  esac
+}
+
 # Exported for the wrappers:
 export COMPOSE_CMD="docker compose -p ${COMPOSE_PROJECT_NAME} -f ${COMPOSE_FILE}"
