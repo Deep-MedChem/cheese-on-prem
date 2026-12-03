@@ -6,6 +6,8 @@ needs the internet. Nodes pull only from your registry. For a first test on a si
 
 DeepMedChem supplies the selected library and model media, two private OCI image layouts and a Kubernetes kit, and separately the transfer location, the database releases, checksums for the kit, chart, release file and core manifest, and the licence file. Your Artifactory credentials and cluster credentials stay with your team.
 
+These media hold only the stock catalogues you selected and the model. Synthon libraries are never delivered as readable files: they arrive separately as encrypted `.dmch` packages with the protected add-on, see [cluster-install/README.md](cluster-install/README.md).
+
 | Host | Needs |
 |---|---|
 | Connected (to export the images yourself, or to download the PyYAML wheel) | AWS CLI and [crane](https://github.com/google/go-containerregistry) for the export, Python 3.9+ with PyYAML |
@@ -89,6 +91,7 @@ installs, is `releases/<database_id>/<release_id>/` and `models/<manifest sha256
 
 Extract the core bundle, or just `SHA256SUMS`, `payload/models` and the `payload/releases`
 folders you selected (and `sdk` for the [Python SDK](#python-sdk-optional)). Nothing on the media is executed.
+The bundle holds the selected stock catalogues and the model only, no synthon libraries.
 
 **With a Job**, when the bundle is in a folder on one node (here `/srv/cheese-core`). Name that
 node in `site.yaml` as `offline.importNode`:
@@ -286,5 +289,20 @@ For a shared Jupyter server, `./install-notebook-kernel "$WHEELS" /opt/cheese-ke
 Helm alone selects the version: `helm rollback cheese <revision> -n cheese --wait --timeout 2h` returns
 to the previous images and data. Keep the previous release's folders and images until you no
 longer need it; nothing deletes them. Adding a library is the same without step 1.
+
+## Check for updates
+
+`check-updates` asks DeepMedChem's licensing service whether a newer CHEESE version or library
+release exists. It only reports: it downloads nothing and changes nothing. The site cannot reach
+the service, so run it from the unpacked kit on any connected workstation with Python 3.9+:
+
+```bash
+./check-updates --key-file /private/licence-key     # or: --key-file - to read the key from standard input
+```
+
+It sends your licence key (`DMCH-…`), the kit's version and the library releases in `release.yaml`.
+If you installed fewer libraries, name them: `--library vast-2026-h2=2026-h2.3`, once for each.
+It prints the newer version with its note, the libraries with a newer release and the new
+libraries. Exit status: 0 up to date, 10 an update is available, 1 error.
 
 Diagnostics and usage counts: `./support-bundle`, see [support.md](support.md).

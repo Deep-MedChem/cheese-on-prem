@@ -91,6 +91,69 @@ class DeployHistoryTest(unittest.TestCase):
         self.assertIn("--pending", command)  # not listed by default in Helm 3
 
 
+def pending(message="0/1 nodes are available: 1 Insufficient memory.", reason="Unschedulable"):
+    return {"metadata": {"uid": "u1", "name": "cheese-platform-0"},
+            "status": {"phase": "Pending", "conditions": [
+                {"type": "PodScheduled", "status": "False", "reason": reason, "message": message}]}}
+
+
+class UnschedulableTest(unittest.TestCase):
+    """A pod no node can take ends the rollout with the scheduler's message, not the timeout."""
+
+    def upgrade(self, polls, seconds_per_poll=5):
+        """Run upgrade() against one pod list per poll; Helm waits until it is interrupted."""
+        s = site(True)
+        s.helm, s.kubectl, s.chart = ["helm"], ["kubectl"], ["cheese", "chart.tgz"]
+        s.args.timeout = "2h"
+        polls = iter(polls)
+        s.pods = mock.Mock(side_effect=lambda: next(polls))
+        helm = mock.Mock(returncode=None)
+        helm.poll.side_effect = lambda: helm.returncode
+
+        def interrupt(_):
+            helm.returncode, helm.seen = 1, s.pods.call_count - 1  # less the listing before Helm starts
+        helm.send_signal.side_effect = interrupt
+        clock = [0]
+        err = io.StringIO()
+        with mock.patch.object(si.subprocess, "Popen", return_value=helm), \
+                mock.patch.object(si.subprocess, "run") as logs, \
+                mock.patch.object(si.time, "sleep", side_effect=lambda _: clock.__setitem__(0, clock[0] + seconds_per_poll)), \
+                mock.patch.object(si.time, "monotonic", side_effect=lambda: clock[0]), redirect_stderr(err):
+            try:
+                s.upgrade()
+            except StopIteration:  # the poll list ran out: the rollout was still being waited for
+                return None, helm, err.getvalue()
+            except si.Failed as error:
+                logs.assert_called_once()
+                return str(error), helm, err.getvalue()
+        raise AssertionError("upgrade returned")
+
+    def test_an_unschedulable_pod_ends_the_rollout_with_the_schedulers_message(self):
+        error, helm, shown = self.upgrade([[]] + [[pending()]] * 20)
+        self.assertEqual(error, "helm upgrade did not finish: cheese-platform-0 cannot be scheduled: "
+                                "0/1 nodes are available: 1 Insufficient memory. Fix the cause and repeat the command")
+        helm.send_signal.assert_called_once_with(si.signal.SIGINT)
+        self.assertEqual(helm.seen, 13)  # first seen at the first poll, 60 s later at the 13th
+        self.assertIn("cheese-platform-0: Unschedulable", shown)
+
+    def test_a_pod_that_is_placed_within_the_minute_is_waited_for(self):
+        running = {"metadata": {"uid": "u1", "name": "cheese-platform-0"}, "status": {"phase": "Running"}}
+        error, helm, _ = self.upgrade([[pending()]] * 11 + [[running]] * 20)
+        self.assertIsNone(error)
+        helm.send_signal.assert_not_called()
+
+    def test_the_minute_starts_again_after_the_pod_was_placed(self):
+        placed = pending(reason=None)
+        error, helm, _ = self.upgrade([[pending()]] * 11 + [[placed]] + [[pending()]] * 11)
+        self.assertIsNone(error)
+        helm.send_signal.assert_not_called()
+
+    def test_pending_for_another_reason_is_not_unschedulable(self):
+        self.assertIsNone(si.unschedulable(pending(reason="SchedulingGated")))
+        self.assertIsNone(si.unschedulable({"metadata": {}, "status": {"phase": "Pending"}}))
+        self.assertEqual(si.unschedulable(pending(message="")), "no node fits")
+
+
 class LicenceFileTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

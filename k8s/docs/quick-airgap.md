@@ -30,6 +30,7 @@ reports the node's identity, and `--media` is on that node.
 | Application update, same data | in the new kit, with your `site.yaml`: `./site-install deploy "${SITE[@]}"` |
 | New or updated library | the same, plus `--media` and `--core-digest` |
 | Licence renewal | `./site-install deploy "${SITE[@]}" --license new.json --replace-license` |
+| Is there an update? | on a connected workstation: `./check-updates --key-file <file>`, see airgap.md |
 | Roll back | `helm rollback`, see airgap.md |
 
 Each run applies `site.yaml` as the complete configuration: values set any other way are dropped.
@@ -37,8 +38,9 @@ It checks that a cluster licence names this cluster (a one-node file is checked 
 `--replace-license`, and deletes nothing. The API is unavailable while its libraries load.
 
 **After an error**, fix the cause and repeat the command. Imported data is verified again, not
-copied again; a running import is waited for. A Job that cannot start, or pods that keep
-restarting, end the command at once instead of after the timeout (`--timeout`, default 2h).
+copied again; a running import is waited for. A Job that cannot start, pods that keep
+restarting, or a pod no node can take for a minute (the scheduler's reason is printed) end the
+command at once instead of after the timeout (`--timeout`, default 2h).
 
 **Interrupted deploy.** If `site-install` was killed, Helm can stay in `pending-install` or
 `pending-upgrade`. Check that nobody else is deploying, then look at

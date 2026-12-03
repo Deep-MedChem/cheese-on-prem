@@ -28,6 +28,7 @@ PLACEHOLDER_EGRESS = "networkPolicy.apiServer.egressTo[0].ipBlock.cidr=192.0.2.1
 PIN = re.compile(r".*?/(releases/[^/]+/[^/]+|models/[0-9a-f]{64})/manifest\.json=[0-9a-f]{64}")
 STUCK = {"ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError", "CreateContainerError"}
 GRACE = 90  # seconds a Job may wait for scheduling or a mount
+UNPLACED = 60  # seconds a pod may stay unschedulable during the rollout
 
 
 class Failed(Exception):
@@ -52,6 +53,14 @@ def waiting(pod):
     found = [(c["name"], c.get("state", {}).get("waiting") or {}) for c in containers(pod)]
     return [(name, w["reason"], w.get("message", "")) for name, w in found
             if w.get("reason") not in {None, "PodInitializing", "ContainerCreating"}]
+
+
+def unschedulable(pod):
+    """The scheduler's message for a pod it cannot place, or None."""
+    for c in pod.get("status", {}).get("conditions", []):
+        if c["type"] == "PodScheduled" and c["status"] == "False" and c.get("reason") == "Unschedulable":
+            return c.get("message") or "no node fits"
+    return None
 
 
 class Site:
@@ -303,6 +312,7 @@ class Site:
         before = {p["metadata"]["uid"]: p for p in self.pods()}
         command = self.helm + ["upgrade", "--install", "--reset-values", "--wait", "--timeout", self.args.timeout]
         helm, shown, problem, polls = subprocess.Popen(command + self.chart, stdout=sys.stderr), None, None, {}
+        unplaced = {}  # pod uid: when this run first saw it unschedulable
         try:
             while helm.poll() is None and not problem:
                 time.sleep(5)
@@ -323,6 +333,13 @@ class Site:
                         polls[uid] = polls.get(uid, 0) + 1
                         if polls[uid] > 6:
                             problem = name, "finds no data: import it with --media and --core-digest"
+                    message = unschedulable(pod)
+                    if not message:
+                        unplaced.pop(uid, None)
+                    elif time.monotonic() - unplaced.setdefault(uid, time.monotonic()) >= UNPLACED:
+                        problem = name, "cannot be scheduled: " + message.rstrip(".")
+                    else:
+                        lines.append(f"  {name}: Unschedulable")
                 if lines and lines != shown:
                     shown = lines
                     say("\n".join(lines))
