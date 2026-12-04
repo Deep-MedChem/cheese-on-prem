@@ -1,5 +1,6 @@
-# Copy outside the unpacked kit as operator.yaml. Paths are relative to that file.
-# Your delivery contact supplies the signed release pins, full roster and matched add-on.
+# Reference for a site that writes its own operator file. A delivery carries this file filled in
+# as site/operator.yaml: copy delivery/site/ to a private folder and replace its <...> placeholders.
+# Paths are relative to this file. The item gives the release pins, full roster and matched add-on.
 context: site-production
 namespace: cheese
 cluster_uid: "<UID from cheese identity>"
@@ -10,11 +11,11 @@ values: ./site-protected.yaml
 # set platform.licence.clusterBound: true and copy networkPolicy.apiServer from the site values.
 import_values: ./site-stock-import.yaml
 profile: ./profile.json
-profile_sha256: "<64 hex digits from the handoff>"
+profile_sha256: "<64 hex digits: Profile sha256 in the item>"
 runtime_image: "registry.example.org/cheese/api@sha256:<approved digest>"
 libraries:
   mcule-aa-in-stock: "<approved release>"
-  # Add EVERY other selected stock and protected library.
+  # Add EVERY other stock catalogue and protected library named under Libraries in the item.
 recipient_key: ./private/recipient.pem
 publisher_key: ./publisher.pem
 grant_issuer_key: ./grant-issuer.pem

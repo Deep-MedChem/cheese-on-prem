@@ -43,7 +43,7 @@ The connected agent activates the customer key at `https://licensing.deepmedchem
 
    One eligible worker can serve the installation. For worker maintenance, provide another worker with sufficient allocatable memory, access to the data volume in its zone and access to the same image registry. Qualify larger catalogue selections by measuring cold-start and peak memory under representative concurrent searches.
 
-3. On the site workstation, have Bash, kubectl, Helm 3, crane, OpenSSL 3, sha256sum and Python 3.9+ with PyYAML. Use a Linux workstation: the protected installer does not support Helm 4 or LibreSSL. For disconnected Python SDK use, take the wheelhouse from `sdk/wheelhouse` on the stock media (its files are in the same `SHA256SUMS`) and a matching Python interpreter. Select the intended context and verify the site identity. The installer needs namespace deployment permissions and the scoped grant for reading the identity of the `kube-system` namespace. Your platform administrator can provision the required permissions.
+3. On the site workstation, have Bash, kubectl, Helm 3, crane, OpenSSL 3, sha256sum and Python 3.9+ with PyYAML. Use a Linux workstation: the protected installer does not support Helm 4 or LibreSSL. The offline Python SDK is optional and the installation does not use it. Its wheelhouse is on the stock media at `sdk/wheelhouse`: in a downloaded delivery that is `delivery/ordinary-media/sdk/wheelhouse`, and its files are in the stock media's `SHA256SUMS`. The wheels need CPython 3.11 on Linux x86-64. For a shared Jupyter server, the kit's `./install-notebook-kernel` takes that folder as its first argument. Select the intended context and verify the site identity. The installer needs namespace deployment permissions and the scoped grant for reading the identity of the `kube-system` namespace. Your platform administrator can provision the required permissions.
    The *installer account* also reads the `kubernetes` Service and lists its EndpointSlices in `default`. Check with the same account that will install the release. Each command below should print `yes`.
 
    ```bash
@@ -97,9 +97,9 @@ If the installer reports API addresses that your site values do not cover, the c
 
 ## Receive and stage the release
 
-Open your recipient-restricted 1Password share. [Download the delivery](#download-the-delivery) with the links in the item on the approved staging workstation, or receive it on approved offline media. Use the independently supplied SHA-256 values to check the kit and add-on **before extraction**, then check their `SHA256SUMS`. Verify the release manifest, profile, trust-key fingerprints, image digests, model and selected database versions against the same item. Use your site's prefilled values and mode-specific add-on. Keep the previous working set together for recovery.
+Open your recipient-restricted 1Password share. [Download the delivery](#download-the-delivery) with the links in the item on the approved staging workstation, or receive it on approved offline media. Use the item's `Kit sha256` and `Add-on sha256` values to check the kit and add-on **before extraction**, then check their `SHA256SUMS`. Verify the release manifest (`release.yaml sha256`), profile (`Profile sha256`), trust keys (`Publisher key sha256`, `Grant issuer key sha256`), image digests (`Images`), model and selected database versions (`Libraries`) against the same item. Use the site files and mode-specific add-on from your delivery. Keep the previous working set together for recovery.
 
-Your delivery contact supplies a prefilled operator file based on [operator.example.yaml](operator.example.yaml). Save it as `operator.yaml` in your private site directory, alongside the supplied Helm values and profile. Set `SITE` to its absolute path for the examples below. The operator file contains paths to credentials. Store the credential values in the private files. Relative paths in `operator.yaml` resolve beside that file. Keep a versioned copy with each approved release. Copy archive and profile SHA-256 values as 64 hex digits. Copy the full runtime image reference, including its registry path and `@sha256:` digest.
+The site files are not in the kit. They come with the delivery, in the folder `site/`: `site/operator.yaml` (the operator file), `site/site-protected.yaml` (Helm values), `site/site-stock-import.yaml` (import-only values) and, for a connected licence, `site/connected.json`. DeepMedChem has filled in everything it knows. What only your site knows is marked with a `<...>` placeholder. Copy `delivery/site/` to a private site directory, replace each placeholder and leave everything else as delivered. Keep the profile and the add-on at the paths `operator.yaml` names. The connected guide [lists the placeholders](connected.md#site-file-placeholders). A site that writes its own files uses the kit's [operator.example.yaml](operator.example.yaml) and the values examples in this guide as the reference. Set `SITE` to the absolute path of your `operator.yaml` for the examples below. The operator file contains paths to credentials. Store the credential values in the private files. Relative paths in `operator.yaml` resolve beside that file. Keep a versioned copy with each approved release. Copy archive and profile SHA-256 values as 64 hex digits. Copy the full runtime image reference, including its registry path and `@sha256:` digest.
 
 | Value | Where it comes from |
 | --- | --- |
@@ -108,7 +108,7 @@ Your delivery contact supplies a prefilled operator file based on [operator.exam
 | Media paths on the staging host and the import worker, private paths for keys/grants, and writable paths for outputs | Your site operator. An import Job reads the worker's media path. |
 | Licensing policy, key Secret and initial lease output | The connected installation only. Your delivery contact supplies the approved origin and the site confirms how to reach it. |
 
-For each archive, use the expected checksum from the handoff. Run the following in a private staging directory with the archive filename, digest and archive root for this delivery. Repeat for the add-on.
+For each archive, use the expected checksum from the item: `Kit sha256` for the kit and `Add-on sha256` for the add-on. Run the following in a private staging directory with the archive filename, digest and archive root for this delivery. Repeat for the add-on.
 
 ```bash
 printf '%s  %s\n' "$EXPECTED_SHA256" "$ARCHIVE" | sha256sum -c - &&
@@ -135,7 +135,7 @@ The import job may need a narrowly scoped mount on the media worker. The search 
 
 If your delivery item contains a read-only AWS key and a release folder, follow the download command in the item on the approved staging workstation. Verify the supplied checksums there. Keep the delivery credentials on the staging workstation. For a disconnected cluster, transfer the verified files through your site's approved channel.
 
-Use this section when your 1Password item carries the two files `downloads.txt` and `SHA256SUMS`. You need no DeepMedChem or AWS account. Each line of `downloads.txt` is a file path, a space and an HTTPS link. **The links are secrets**: anyone who has one can download that file. Keep `downloads.txt` in a private directory and out of tickets, chat and assistant prompts. The links expire 7 days after they were made.
+Use this section when your 1Password item carries the two files `downloads.txt` and `SHA256SUMS`. You need no DeepMedChem or AWS account. The item's `Download checksum list sha256` is the SHA-256 of this `SHA256SUMS` file; compare it with `sha256sum SHA256SUMS` after saving the file. The three commands below are also printed in the item, so you can run them before you have the kit: the kit is itself part of the download. Each line of `downloads.txt` is a file path, a space and an HTTPS link. **The links are secrets**: anyone who has one can download that file. Keep `downloads.txt` in a private directory and out of tickets, chat and assistant prompts. The links expire 7 days after they were made.
 
 Have free disk for the whole delivery on the staging workstation: about 42 GB for the protected libraries of the 2026.12.0 roster, plus the stock media and the images. Save both files in a private directory and run there:
 
@@ -150,7 +150,7 @@ It worked when `sha256sum` prints `OK` for every file and no warning. The loop s
 - **Interrupted, or a file is reported `FAILED`.** Run the loop again. It resumes a partial file and skips the bytes it already has. Then repeat the `sha256sum` line. If the same file fails again, delete that file and run the loop once more.
 - **`The requested URL returned error: 403`.** The links have expired. Ask your delivery contact for a new `downloads.txt`. The files you already have stay valid.
 
-The `delivery` folder now holds the kit and add-on archives, the stock media, the encrypted packages and one folder per image under `images/`. Continue with the archive check under [Receive and stage the release](#receive-and-stage-the-release).
+The `delivery` folder now holds the kit and add-on archives, the stock media under `ordinary-media/`, the encrypted packages, the site files under `site/` and one folder per image under `images/`. Continue with the archive check under [Receive and stage the release](#receive-and-stage-the-release).
 
 ## Push the images to your registry
 
@@ -164,11 +164,11 @@ crane auth login registry.example.org -u <site-push-user> --password-stdin < /pr
 
 It prints one line per image with its digest, and fails unless the registry serves the release digest. Repeat it after an error.
 
-Push every other folder (the protected API, its paired UI and, for connected licensing, the agent) to the repository and digest your handoff gives for that image:
+Push every other folder (the protected API, its paired UI and, for connected licensing, the agent) to the repository and digest that the item's `Images` field gives for that folder:
 
 ```bash
-DIGEST=sha256:<digest of this image from the handoff>
-TARGET=registry.example.org/cheese/<repository from the handoff>
+DIGEST=sha256:<digest of this image, from Images in the item>
+TARGET=registry.example.org/cheese/<repository of this image, from Images in the item>
 crane push "$DELIVERY/images/<folder>" "$TARGET:sha256-${DIGEST#sha256:}"
 crane digest "$TARGET:sha256-${DIGEST#sha256:}"      # must print the value of DIGEST
 ```
@@ -179,7 +179,7 @@ If you have pull access to a source registry instead of folders, copy each image
 
 ## Import the stock catalogues and model
 
-Use this step when your selected licence guide calls for the ordinary-data import. The site handoff identifies the kit directory, local chart, import-only site values, extracted stock/model media and trusted root checksum digest. Set `import_values` in the operator file to your import-only Helm values. Run one import at a time.
+Use this step when your selected licence guide calls for the ordinary-data import. You need the verified kit directory, your import-only site values, the stock/model media and the trusted digest of the media's root checksum list. In a downloaded delivery the stock media is the folder `delivery/ordinary-media`. Set `import_values` in the operator file to your import-only Helm values. One run imports the model and every stock catalogue enabled in those values. Run one import at a time.
 
 The import always renders the chart in offline mode, also for a connected site. The import-only values therefore need the cluster licence setting and the same Kubernetes API egress as your site values, or the import does not render. For example, `site-stock-import.yaml`:
 
@@ -191,8 +191,9 @@ onprem:
 platform:
   licence:
     clusterBound: true            # also for a connected site: the import renders in offline mode
-  libraries:                      # the stock catalogues selected for your site
+  libraries:                      # every stock catalogue named under Libraries in your item
     mcule-aa-in-stock: { enabled: true }
+    mcule-in-stock: { enabled: true }
 networkPolicy:
   apiServer:
     egressTo:                     # copy from your site values
@@ -203,11 +204,16 @@ offline:
   importNode: <media worker>      # only for the import Job below
 ```
 
-Set the trusted digest from the item's `SHA256SUMS sha256` field, with the `sha256:` prefix:
+A delivery can carry up to six in-stock catalogues: `chemspace-screening`, `enamine-aa`, `mcule-aa-in-stock`, `mcule-in-stock`, `mcule-unnatural-aa-in-stock` and `molport-in-stock`. Enable each one that is named under `Libraries` in your item, here and in your site values, and list each with its release under `libraries` in the operator file. The delivered `site/` files already do this.
+
+Set the trusted digest from the item's `Stock media checksum list sha256` field, with the `sha256:` prefix. It is the SHA-256 of the stock media's own root checksum list, `ordinary-media/SHA256SUMS`. Do not use `Download checksum list sha256`: that is the hash of the `SHA256SUMS` file saved from the item, a different file. To check before importing, run `sha256sum "$STOCK_MEDIA/SHA256SUMS"` and compare the result with the item.
 
 ```bash
-CORE_CHECKSUM_DIGEST=sha256:<64 hex digits from the item>
+STOCK_MEDIA=$DELIVERY/ordinary-media
+CORE_CHECKSUM_DIGEST=sha256:<64 hex digits of Stock media checksum list sha256 from the item>
 ```
+
+With the wrong digest the import copies nothing and stops with `ERROR: <media>/SHA256SUMS is sha256:<its real digest>, not the trusted sha256:<the value you gave>`.
 
 **On a workstation** with the data PVC mounted and the approved site kubeconfig:
 
@@ -216,7 +222,7 @@ CORE_CHECKSUM_DIGEST=sha256:<64 hex digits from the item>
   --data "$MOUNTED_DATA_PVC" --digest "$CORE_CHECKSUM_DIGEST"
 ```
 
-**With a Kubernetes Job**, when you cannot mount the data PVC on a workstation (common on managed clusters). Extract the stock/model media into a folder on one worker, here `/srv/cheese-core`, and name that worker as `offline.importNode` in the import-only values. The Job mounts that folder with `hostPath`: have the cluster administrator approve it for that node and path. Run from the verified kit directory, with `NS` set to your namespace:
+**With a Kubernetes Job**, when you cannot mount the data PVC on a workstation (common on managed clusters). Create a folder on one worker, here `/srv/cheese-core`, copy the stock/model media into it and name that worker as `offline.importNode` in the import-only values. The Job mounts that folder with `hostPath` and type `Directory`, so the folder must exist on the node before the Job starts; a pod of your own that stages the media can create it with a `hostPath` of type `DirectoryOrCreate`. Make the staged media world-readable with `chmod -R a+rX /srv/cheese-core`: the import Job runs as another user (UID 10001). Have the cluster administrator approve the mount for that node and path. Run from the verified kit directory, with `NS` set to your namespace:
 
 ```bash
 CHART=(cheese-protected-eval "cheese-$(cat VERSION).tgz" -n "$NS" -f values-offline.yaml -f "$IMPORT_VALUES")
@@ -233,13 +239,13 @@ kubectl --context "$CONTEXT" -n "$NS" wait --for=condition=complete "$JOB" --tim
 
 The Job runs as UID 10001. Storage that ignores `fsGroup` (hostPath, local-path, most NFS) needs its root owned by 10001 first. If the Job never starts, check `kubectl -n "$NS" get events`.
 
-Check that each selected stock release and the model reports `ok` or `present`. Continue in the chosen licence guide for encrypted package import and deployment.
+The import prints one line for the model and one for each enabled catalogue, such as `ok       releases/mcule-in-stock/<release> (<n> files)`. Check that each catalogue named under `Libraries` in your item and the model reports `ok` (copied and verified) or `present` (already on the volume and verified). An `ERROR` line or a nonzero exit means the import is incomplete: correct the cause and run it again. Continue in the chosen licence guide for encrypted package import and deployment.
 
 ## Verify the site and operate it
 
 The protected installer checks the catalogue through a local port-forward. Verify ingress separately from a scientist's workstation. The standalone verifier makes HTTPS requests without browser cookies or an Authorization header and stops on redirects. If your ingress requires interactive SSO, use the site's approved browser and authenticated API/SDK workflow for the external check. Keep the port-forward result as evidence for the in-cluster service and record any missing authenticated API procedure with your delivery contact.
 
-From the verified kit, run the following against the site file. `status` shows the installed Helm release and revision, then exercises the exact roster and a search on each database through the configured site origin. An unsuccessful ingress search returns a nonzero exit code. For a separate search check use `verify`.
+From the verified kit, run the following against the site file. `status` shows the installed Helm release and revision, then exercises the exact roster and a search on each database through the configured site origin. An unsuccessful ingress search returns a nonzero exit code. For a separate search check use `verify`. It compares the served catalogue with `libraries` in the operator file, which must list every stock catalogue and protected library of your item with its release, no more and no fewer. It then runs one small search on each and prints `<database> / <release>: catalogued and searched successfully` per library. A missing or extra library stops it with `Site check failed: catalogue mismatch`.
 
 ```bash
 ./cheese status --site "$SITE"
