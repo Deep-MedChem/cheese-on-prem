@@ -6,10 +6,34 @@ Everything you need is in your 1Password item and the delivery. You make your ow
 
 Run the steps in order on the Linux staging workstation. The `./cheese` commands run from the verified kit directory. Messages from the installer name its own commands as `protected-site …`; run the `./cheese` command of the same name (`deploy` is `./cheese install`).
 
-1. **Get the delivery.** [Download the delivery](README.md#download-the-delivery), then check and extract the kit and add-on archives as described under [Receive and stage the release](README.md#receive-and-stage-the-release). It worked when every `sha256sum -c` line ends in `OK` and `./cheese --version` prints the release in your item.
+1. **Get the delivery.** [Download the delivery](README.md#download-the-delivery). The same three download commands are printed in your handoff item: run them from there, because the kit that holds this guide is itself in the download. Then check and extract the kit and add-on archives as described under [Receive and stage the release](README.md#receive-and-stage-the-release). It worked when every `sha256sum -c` line ends in `OK` and `./cheese --version` prints the release in your item.
 2. **Mirror the images.** [Push the images to your registry](README.md#push-the-images-to-your-registry): the ordinary pair, the protected API, its paired UI and the licensing agent. It worked when `crane digest` prints the handoff digest for each.
-3. **Prepare the namespace.** Use a fresh site namespace and release. Create the default-deny egress policy, the image-pull Secret and the Ingress as described under [Receive and stage the release](README.md#receive-and-stage-the-release). Prepare the data PVC and a **separate ReadWriteMany licensing-state PVC** (see [ReadWriteMany state claim](#readwritemany-state-claim)). Its licensing directory must be writable by the single agent (UID 2112, GID 0) and its lease readable by the API (UID 10001). Create the named Kubernetes Secret from the customer activation key in 1Password using the key name `licenseKey`. Keep the value out of values files, transcripts and shell arguments.
-4. **Fill in the site files.** From the verified handoff, enter the site-specific licensing origin and approved addresses, agent digest, state claim and existing Secret name in the connected policy. Compare the internal API addresses and ports with the target cluster. On a managed control plane list the control-plane subnet, as described under [Kubernetes API addresses](README.md#kubernetes-api-addresses). Use the supplied connected site values and add-on. The kit's `values-offline.yaml` is always applied first and turns on offline mode, so the connected site values must turn it off again. Otherwise the chart stops with `connected protected licensing requires the online agent and does not use offline licence settings`. Check that your site values contain at least:
+3. **Prepare the namespace.** Use a fresh site namespace and release. Create the default-deny egress policy, the image-pull Secret and the Ingress as described under [Receive and stage the release](README.md#receive-and-stage-the-release). Prepare the data PVC and a **separate ReadWriteMany licensing-state PVC** (see [ReadWriteMany state claim](#readwritemany-state-claim)). Its licensing directory must be writable by the single agent (UID 2112, GID 0) and its lease readable by the API (UID 10001). Create the named Kubernetes Secret from the `Activation key` in your item using the key name `licenseKey`. Keep the value out of values files, transcripts and shell arguments: save it to a private file and create the Secret from that file. A trailing newline in the file is harmless with agent images from 4 December 2026 on.
+
+   ```bash
+   kubectl --context "$CONTEXT" -n <namespace> create secret generic <key Secret name> --from-file=licenseKey=<private key file>
+   ```
+4. **Fill in the site files.** <a id="site-file-placeholders"></a>The delivery holds a folder `site/` with four files. DeepMedChem has filled in everything it knows; what only your site knows is a `<...>` placeholder. Copy `delivery/site/` to a private folder, replace each placeholder listed below and leave everything else as delivered. Paths in `operator.yaml` are relative to that file.
+
+   | File | Replace these placeholders |
+   | --- | --- |
+   | `operator.yaml` (the operator file) | `context`: your kubeconfig context. `namespace`: the site namespace. `cluster_uid`: the UID printed by the first command below. `url`: the HTTPS address your users open, such as `https://cheese.example.org`. `runtime_image`: your registry host and repository key in front of the delivered repository and digest. `recipient_key` and `recipient_public_key`: where step 5 writes your key pair. `publisher_key` and `grant_issuer_key`: the paths of the two delivered public key files. |
+   | `site-protected.yaml` (Helm values) | `onprem.registry`: your registry host and repository key. `data.existingClaim` and `data.stateClaim`: the data claim and the state claim, such as `cheese-data` and `cheese-licence-state`. `networkPolicy.apiServer.egressTo`: the Kubernetes API Service address and the control-plane subnets, with the ports under `egressPorts`. |
+   | `site-stock-import.yaml` (import-only values) | `onprem.registry`, `data.existingClaim` and `networkPolicy.apiServer` with the same values as in `site-protected.yaml`. `offline.importNode`: the name of the media node. |
+   | `connected.json` (connected policy) | Each remaining `<...>`: the namespace, the state claim and the key Secret created in step 3, where the file asks for them. The licensing origin, its approved addresses and the agent digest are delivered filled in. |
+
+   Find the cluster UID, the Kubernetes API Service address and the API server addresses with:
+
+   ```bash
+   kubectl --context "$CONTEXT" get namespace kube-system -o jsonpath='{.metadata.uid}{"\n"}'
+   kubectl --context "$CONTEXT" -n default get service kubernetes -o jsonpath='{.spec.clusterIP}{"\n"}'
+   kubectl --context "$CONTEXT" -n default get endpointslices -l kubernetes.io/service-name=kubernetes \
+     -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]}{"\n"}{end}'
+   ```
+
+   List the Service address as a `/32`. On a managed control plane list the control-plane subnets instead of the single API server addresses, as described under [Kubernetes API addresses](README.md#kubernetes-api-addresses). Set `egressPorts` to the ports your API servers use: 443, 6443 or both.
+
+   A site that writes its own files uses the kit's [operator.example.yaml](operator.example.yaml) and the values examples in this guide as the reference. The kit's `values-offline.yaml` is always applied first and turns on offline mode, so the connected site values must turn it off again. Otherwise the chart stops with `connected protected licensing requires the online agent and does not use offline licence settings`. The delivered `site-protected.yaml` already contains at least:
 
    ```yaml
    offline:
@@ -23,10 +47,10 @@ Run the steps in order on the Linux staging workstation. The `./cheese` commands
        existingSecret: ""           # no offline licence Secret
    data:
      existingClaim: cheese-data
-     stateClaim: cheese-licensing-state
+     stateClaim: cheese-licence-state
    ```
 
-   In the operator file ([operator.example.yaml](operator.example.yaml)) set these and omit `cluster_licence` and `grant`. The two key files do not exist yet; the next step makes them. Then set `SITE` to the absolute path of the operator file.
+   The delivered operator file has these lines and no `cluster_licence` or `grant`. The two key files do not exist yet; the next step makes them. Then set `SITE` to the absolute path of the operator file.
 
    ```yaml
    connected_policy: ./connected.json
@@ -54,14 +78,14 @@ Run the steps in order on the Linux staging workstation. The `./cheese` commands
    kubectl --context "$CONTEXT" -n <namespace> logs deploy/dmch-licensing-agent -c agent | tail
    ```
 
-7. **Import the data.** [Import the selected stock catalogues and model](README.md#import-the-stock-catalogues-and-model) onto the data claim. Copy the encrypted packages from the delivery into their own directory on the media worker, then import them:
+7. **Import the data.** [Import the selected stock catalogues and model](README.md#import-the-stock-catalogues-and-model) onto the data claim. The stock media is `delivery/ordinary-media`, and `CORE_CHECKSUM_DIGEST` is `sha256:` followed by the item's `Stock media checksum list sha256`. One run imports the model and every catalogue named under `Libraries` in the item, as enabled in `site-stock-import.yaml`. Copy the encrypted packages from the delivery into their own directory on the media worker, then import them:
 
    ```bash
    ./cheese import-stock --site "$SITE" --media "$STOCK_MEDIA" --data "$MOUNTED_DATA_PVC" --digest "$CORE_CHECKSUM_DIGEST"
    ./cheese import --site "$SITE" --media "$PACKAGE_DIR_ON_MEDIA_NODE"
    ```
 
-   The stock import worked when each selected release and the model reports `ok` or `present`. The package import ends with `<n> protected packages are on volume claim <claim>. Next: protected-site personalise`.
+   The stock import worked when the model and each stock catalogue named under `Libraries` report `ok` or `present`, one line each. The package import ends with `<n> protected packages are on volume claim <claim>. Next: protected-site personalise`.
 8. **Personalise the packages.** This verifies the grant and the headers on your workstation, then writes your header over the first bytes of each imported package. The data is not copied. Allow the time of one read of the packages.
 
    ```bash
@@ -82,7 +106,7 @@ Run the steps in order on the Linux staging workstation. The `./cheese` commands
     ./cheese verify --site "$SITE"
     ```
 
-    It worked when the command exits 0 after checking the catalogue and one search per library.
+    It worked when the command prints `<database> / <release>: catalogued and searched successfully` for every stock catalogue and protected library under `Libraries` in the item and exits 0.
 
 If you resume in a fresh shell, set `SITE` to the saved operator file and reopen the same verified kit. Every step can be repeated.
 
@@ -108,6 +132,20 @@ kubectl --context "$CONTEXT" -n <namespace> exec deploy/dmch-licensing-agent -c 
 
 Routine lease renewal reuses the activation and the API reads the renewed lease in place. The data grant has its own expiry. In its last 14 days the agent fetches a replacement at a daily renewal. The grant ends with your licence, so a trial licence of two weeks or less is in that window from its first day. The running API does not read the agent's file: it uses the copy that `install` verified and stored in the cluster. Once the agent log shows a new `protected data grant written`, run `./cheese update --site "$SITE"` in a maintenance window before the old grant expires; the API restarts with the new copy. If you do not, the stored copy goes stale and the API stops when it expires. When the agent has to activate again, it fetches a grant for the new activation at once; the stored copy is bound to the old one, so run `./cheese update --site "$SITE"` then too. A renewed grant names the same headers, so the packages stay as they are. If `update` ever says the packages do not carry the headers of the agent's grant, run `./cheese personalise --site "$SITE"` and then `update`. After importing new protected packages for an update, run `personalise` before `update` as well. A rebuilt cluster is a new installation: start again at step 3.
 
+## Check for and apply an update
+
+1. **Check.** From the kit you installed, on a workstation that can reach `licensing.deepmedchem.com`, run:
+
+   ```bash
+   ./check-updates --key-file /private/activation.key
+   ```
+
+   It only reports: it downloads nothing and changes nothing. It sends your licence key, the kit's version and the library releases in `release.yaml`. If you installed fewer libraries than the release lists, add `--library ID=RELEASE` once for each entry under `libraries` in your `operator.yaml`. Exit status 0 means up to date, 10 means an update is available, 1 is an error. On 10, ask DeepMedChem for the matching kit and add-on. A corrected kit with the same version number is not reported by this check: DeepMedChem tells you directly and sends its checksum.
+2. **Stage.** Download and verify the new delivery as in step 1 of the install. Push the changed images to your registry by digest. Keep the previous kit, site files and data for recovery. From the new kit, set `SITE` to the absolute path of the updated `operator.yaml`. If protected libraries changed, run `./cheese import --site "$SITE" --media "$PACKAGE_DIR_ON_MEDIA_NODE"` and then `./cheese personalise --site "$SITE"`. For a changed stock catalogue or model, repeat the stock import of step 7.
+3. **Apply and verify.** In a maintenance window run `./cheese update --site "$SITE"`, then `./cheese verify --site "$SITE"`. `verify` checks the expected releases and runs a search against each library at your site URL. Allow about 35 minutes if the API restarts.
+
+An update that changes the licensing agent image follows a separate procedure. Ask DeepMedChem before applying one.
+
 ## Packages prepared for a key you sent
 
 Use this path only when your handoff says the packages were built for a recipient public key you sent to DeepMedChem ([Prepare the site](README.md#prepare-the-site), step 4). Leave `recipient_public_key` out of the operator file and set `recipient_key` to the private key you already hold. Skip steps 5 and 8: run `activate`, the two imports, `install` and `verify`. `activate` then ends with `The agent holds its signed lease and the data grant`.
@@ -128,7 +166,7 @@ On EKS, Amazon EFS works:
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: cheese-licensing-state
+  name: cheese-licence-state
 spec:
   capacity: { storage: 1Gi }
   accessModes: [ReadWriteMany]
@@ -141,25 +179,26 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: cheese-licensing-state
+  name: cheese-licence-state
   namespace: <namespace>
 spec:
   accessModes: [ReadWriteMany]
   storageClassName: ""
-  volumeName: cheese-licensing-state
+  volumeName: cheese-licence-state
   resources:
     requests: { storage: 1Gi }
 ```
 
-On any platform, create the `licensing` directory on the claim, owned by 2112:0 with mode 0755, using a one-off pod with any small shell image mirrored to your registry. Your namespace's Pod Security level must allow it to run as root once; otherwise ask the storage administrator to create the directory.
+On any platform, create the `licensing` directory on the claim, owned by 2112:0 with mode 0755, using a one-off pod. Use the delivered backend image that you mirrored in step 2 (the `dmc-platform-backend` entry under `Images` in the item): no extra image is delivered for this. Your namespace's Pod Security level must allow it to run as root once; otherwise ask the storage administrator to create the directory.
 
 ```bash
+BACKEND_IMAGE=registry.example.org/cheese/<backend repository>@sha256:<backend digest, from Images in the item>
 kubectl --context "$CONTEXT" -n <namespace> run cheese-state-init --rm -i --restart=Never \
-  --image=registry.example.org/cheese/busybox:1.36 --overrides='{"spec":{"imagePullSecrets":[{"name":"cheese-registry"}],
-    "containers":[{"name":"init","image":"registry.example.org/cheese/busybox:1.36",
+  --image="$BACKEND_IMAGE" --overrides='{"spec":{"imagePullSecrets":[{"name":"cheese-registry"}],
+    "containers":[{"name":"init","image":"'"$BACKEND_IMAGE"'","securityContext":{"runAsUser":0},
       "command":["sh","-c","mkdir -p /state/licensing && chown 2112:0 /state/licensing && chmod 0755 /state/licensing && ls -ldn /state/licensing"],
       "volumeMounts":[{"name":"state","mountPath":"/state"}]}],
-    "volumes":[{"name":"state","persistentVolumeClaim":{"claimName":"cheese-licensing-state"}}]}}'
+    "volumes":[{"name":"state","persistentVolumeClaim":{"claimName":"cheese-licence-state"}}]}}'
 ```
 
 The output should end with `drwxr-xr-x ... 2112 0 ... /state/licensing`.
