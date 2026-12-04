@@ -55,6 +55,21 @@ Use the [2026.12.0 capacity sheet and database sizes](capacity-2026.12.0.md) to 
 
    Of the API's 77 GiB peak, 41 GiB are the decrypted libraries held in memory, about 22 GiB the search engine and the rest file cache. The limit of 99 GiB also covers protected scratch in memory.
 
+   **All 14 standard databases on the same worker**
+
+   A full install of 2026.12.0 with the eight synthon libraries and all six in-stock catalogues ran on one worker of this size. The kit rendered the same API request and limit of 99 GiB: the memory plan in the profile covers the protected packages, and the stock catalogues share that limit.
+
+   | Measure | Result |
+   | --- | --- |
+   | Ready after the first start | 38 minutes, no restarts. |
+   | API memory, sampled every 60 s | 73.0 GiB at ready. Highest sample 74.2 GiB, after single-user similarity, shape, ESP and substructure searches run one after another. |
+   | CPU while loading | About 1 core for most of the load, 4–10 cores near the end. |
+   | Node memory requested after install | 83% of allocatable, so a second API replica does not fit on the same worker. |
+   | Data volume used in that install | 150 GiB. One full copy of all 14 takes 58.65 GiB. |
+   | Whole install by a first-time operator | About 1 hour 45 minutes, including download, both imports and the first start. |
+
+   Concurrent searches across all 14 have not been measured. The four-user and eight-user figures below are from the nine-library selection.
+
    **CPU measured on the 16 vCPU worker**
 
    | Phase | Measured |
