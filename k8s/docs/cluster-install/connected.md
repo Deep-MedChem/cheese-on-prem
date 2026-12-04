@@ -78,7 +78,7 @@ Run the steps in order on the Linux staging workstation. The `./cheese` commands
    kubectl --context "$CONTEXT" -n <namespace> logs deploy/dmch-licensing-agent -c agent | tail
    ```
 
-7. **Import the data.** [Import the selected stock catalogues and model](README.md#import-the-stock-catalogues-and-model) onto the data claim. The stock media is `delivery/ordinary-media`, and `CORE_CHECKSUM_DIGEST` is `sha256:` followed by the item's `Stock media checksum list sha256`. One run imports the model and every catalogue named under `Libraries` in the item, as enabled in `site-stock-import.yaml`. Copy the encrypted packages from the delivery into their own directory on the media worker, then import them:
+7. **Import the data.** [Import the selected stock catalogues and model](README.md#import-the-stock-catalogues-and-model) onto the data claim. The stock media is `delivery/stock`, and `CORE_CHECKSUM_DIGEST` is `sha256:` followed by the item's `Stock media checksum list sha256`. One run imports the model and every catalogue named under `Libraries` in the item, as enabled in `site-stock-import.yaml`. Copy the encrypted packages from the delivery into their own directory on the media worker, then import them:
 
    ```bash
    ./cheese import-stock --site "$SITE" --media "$STOCK_MEDIA" --data "$MOUNTED_DATA_PVC" --digest "$CORE_CHECKSUM_DIGEST"
