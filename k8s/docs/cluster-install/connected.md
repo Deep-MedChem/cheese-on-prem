@@ -121,6 +121,7 @@ The agent stays installed and activated in each case. Keep it and the state PVC 
 | `the agent has written no data grant` after the three minutes, without either line above (for example `503` in the log). | The grant is not there yet. Repeat `activate`. The agent also asks again by itself at its daily renewal and when its pod restarts. |
 | `the agent holds no package header for …` | Restart the agent with the `rollout restart` command that `activate` prints, then repeat `activate`. |
 | `activate requires a new or agent-only installation` | The site is already installed. You do not need `activate` there. |
+| `ERROR: helm: Error: context deadline exceeded` after about ten minutes, agent pod not ready. | The agent could not activate. Read its log (`kubectl -n <namespace> logs deploy/dmch-licensing-agent -c agent`): the usual causes are a wrong key in the Secret or no route to the licensing service. Correct it, restart the agent with `kubectl -n <namespace> rollout restart deploy/dmch-licensing-agent` and repeat `activate`. The Helm release may stay at revision 1 `failed`; `install` upgrades over it. |
 
 Run `activate` before the first install only. After a pod restart, reschedule or worker replacement the agent reuses the activation stored on the state claim. To confirm, compare the activation ID before and after:
 
