@@ -43,7 +43,7 @@ The connected agent activates the customer key at `https://licensing.deepmedchem
 
    One eligible worker can serve the installation. For worker maintenance, provide another worker with sufficient allocatable memory, access to the data volume in its zone and access to the same image registry. Qualify larger catalogue selections by measuring cold-start and peak memory under representative concurrent searches.
 
-3. On the site workstation, have Bash, kubectl, Helm 3, crane, OpenSSL 3, sha256sum and Python 3.9+ with PyYAML. Use a Linux workstation: the protected installer does not support Helm 4 or LibreSSL. The offline Python SDK is optional and the installation does not use it. Its wheelhouse is on the stock media at `sdk/wheelhouse`: in a downloaded delivery that is `delivery/ordinary-media/sdk/wheelhouse`, and its files are in the stock media's `SHA256SUMS`. The wheels need CPython 3.11 on Linux x86-64. For a shared Jupyter server, the kit's `./install-notebook-kernel` takes that folder as its first argument. Select the intended context and verify the site identity. The installer needs namespace deployment permissions and the scoped grant for reading the identity of the `kube-system` namespace. Your platform administrator can provision the required permissions.
+3. On the site workstation, have Bash, kubectl, Helm 3, crane, OpenSSL 3, sha256sum and Python 3.9+ with PyYAML. Use a Linux workstation: the protected installer does not support Helm 4 or LibreSSL. The offline Python SDK is optional and the installation does not use it. Its wheelhouse is on the stock media at `sdk/wheelhouse`: in a downloaded delivery that is `delivery/stock/sdk/wheelhouse`, and its files are in the stock media's `SHA256SUMS`. The wheels need CPython 3.11 on Linux x86-64. For a shared Jupyter server, the kit's `./install-notebook-kernel` takes that folder as its first argument. Select the intended context and verify the site identity. The installer needs namespace deployment permissions and the scoped grant for reading the identity of the `kube-system` namespace. Your platform administrator can provision the required permissions.
    The *installer account* also reads the `kubernetes` Service and lists its EndpointSlices in `default`. Check with the same account that will install the release. Each command below should print `yes`.
 
    ```bash
@@ -150,7 +150,7 @@ It worked when `sha256sum` prints `OK` for every file and no warning. The loop s
 - **Interrupted, or a file is reported `FAILED`.** Run the loop again. It resumes a partial file and skips the bytes it already has. Then repeat the `sha256sum` line. If the same file fails again, delete that file and run the loop once more.
 - **`The requested URL returned error: 403`.** The links have expired. Ask your delivery contact for a new `downloads.txt`. The files you already have stay valid.
 
-The `delivery` folder now holds the kit and add-on archives, the stock media under `ordinary-media/`, the encrypted packages, the site files under `site/` and one folder per image under `images/`. Continue with the archive check under [Receive and stage the release](#receive-and-stage-the-release).
+The `delivery` folder now holds the kit and add-on archives, the stock media under `stock/`, the encrypted packages, the site files under `site/` and one folder per image under `images/`. Continue with the archive check under [Receive and stage the release](#receive-and-stage-the-release).
 
 ## Push the images to your registry
 
@@ -179,7 +179,7 @@ If you have pull access to a source registry instead of folders, copy each image
 
 ## Import the stock catalogues and model
 
-Use this step when your selected licence guide calls for the ordinary-data import. You need the verified kit directory, your import-only site values, the stock/model media and the trusted digest of the media's root checksum list. In a downloaded delivery the stock media is the folder `delivery/ordinary-media`. Set `import_values` in the operator file to your import-only Helm values. One run imports the model and every stock catalogue enabled in those values. Run one import at a time.
+Use this step when your selected licence guide calls for the ordinary-data import. You need the verified kit directory, your import-only site values, the stock/model media and the trusted digest of the media's root checksum list. In a downloaded delivery the stock media is the folder `delivery/stock`. Set `import_values` in the operator file to your import-only Helm values. One run imports the model and every stock catalogue enabled in those values. Run one import at a time.
 
 The import always renders the chart in offline mode, also for a connected site. The import-only values therefore need the cluster licence setting and the same Kubernetes API egress as your site values, or the import does not render. For example, `site-stock-import.yaml`:
 
@@ -206,10 +206,10 @@ offline:
 
 A delivery can carry up to six in-stock catalogues: `chemspace-screening`, `enamine-aa`, `mcule-aa-in-stock`, `mcule-in-stock`, `mcule-unnatural-aa-in-stock` and `molport-in-stock`. Enable each one that is named under `Libraries` in your item, here and in your site values, and list each with its release under `libraries` in the operator file. The delivered `site/` files already do this.
 
-Set the trusted digest from the item's `Stock media checksum list sha256` field, with the `sha256:` prefix. It is the SHA-256 of the stock media's own root checksum list, `ordinary-media/SHA256SUMS`. Do not use `Download checksum list sha256`: that is the hash of the `SHA256SUMS` file saved from the item, a different file. To check before importing, run `sha256sum "$STOCK_MEDIA/SHA256SUMS"` and compare the result with the item.
+Set the trusted digest from the item's `Stock media checksum list sha256` field, with the `sha256:` prefix. It is the SHA-256 of the stock media's own root checksum list, `stock/SHA256SUMS`. Do not use `Download checksum list sha256`: that is the hash of the `SHA256SUMS` file saved from the item, a different file. To check before importing, run `sha256sum "$STOCK_MEDIA/SHA256SUMS"` and compare the result with the item.
 
 ```bash
-STOCK_MEDIA=$DELIVERY/ordinary-media
+STOCK_MEDIA=$DELIVERY/stock
 CORE_CHECKSUM_DIGEST=sha256:<64 hex digits of Stock media checksum list sha256 from the item>
 ```
 
