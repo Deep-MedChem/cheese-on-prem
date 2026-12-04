@@ -71,7 +71,7 @@ printf '%s  %s\n' "$EXPECTED_SHA256" "$ARCHIVE" | sha256sum -c - &&
   (cd "$ARCHIVE_ROOT" && sha256sum -c --quiet SHA256SUMS)
 ```
 
-For Artifactory, request the **Docker registry endpoint** and repository key from the registry administrator. For example, image names under a path-based registry may begin with `registry.example.org/cheese/`. Use a registry of your own: the protected renderer refuses an AWS ECR address (`is not a site mirror`). Authenticate to the registry host using the site's push credential on the staging host. Use a separate read-only robot credential for the Kubernetes image-pull Secret. Install the site's CA on the staging host and every eligible worker. Use the delivered image inventory and mirroring commands, then verify every mirrored reference with `crane digest` against the handoff. Include the protected API and paired UI and, for connected licensing, the agent. Mirror the ordinary backend and UI pair named in the kit's `release.yaml` as well: the stock import Job runs the ordinary backend image. A successful push of the base images alone covers only part of the delivery.
+For Artifactory, request the **Docker registry endpoint** and repository key from the registry administrator. For example, image names under a path-based registry may begin with `registry.example.org/cheese/`. Use a registry of your own: the protected renderer refuses an AWS ECR address (`is not a site mirror`). Authenticate to the registry host using the site's push credential on the staging host. Use a separate read-only robot credential for the Kubernetes image-pull Secret. Install the site's CA on the staging host and every eligible worker. Use the delivered image inventory and mirroring commands, then verify every mirrored reference with `crane digest` against the handoff. Copy each image by the digest in the handoff with `crane copy SOURCE@sha256:… TARGET@sha256:…` and no `--platform` option: a single-platform copy has a different digest, and the push fails or the installer refuses the image. Include the protected API and paired UI and, for connected licensing, the agent. Mirror the ordinary backend and UI pair named in the kit's `release.yaml` as well: the stock import Job runs the ordinary backend image. A successful push of the base images alone covers only part of the delivery.
 
 Prepare the dedicated namespace, default-deny egress policy, storage, image-pull Secret and site ingress using the names in your handoff. The installer requires the image-pull Secret `cheese-registry` of type `kubernetes.io/dockerconfigjson` in the namespace, even when your registry allows anonymous pulls. Without it, `activate` and `install` stop with `no registry credential Secret cheese-registry`. Create it from a private Docker config file holding the read-only robot credential, or with an empty credential list for an anonymous registry:
 
@@ -110,6 +110,12 @@ networkPolicy:
     egressPorts: [443, 6443]
 offline:
   importNode: <media worker>      # only for the import Job below
+```
+
+Set the trusted digest from the item's `SHA256SUMS sha256` field, with the `sha256:` prefix:
+
+```bash
+CORE_CHECKSUM_DIGEST=sha256:<64 hex digits from the item>
 ```
 
 **On a workstation** with the data PVC mounted and the approved site kubeconfig:
