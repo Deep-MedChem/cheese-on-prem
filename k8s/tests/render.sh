@@ -84,6 +84,16 @@ expect_fail connected-wide-egress "must name individual" "$work/rel" "${minimal[
   --set 'networkPolicy.licensingAgent.egressTo[0].ipBlock.cidr=0.0.0.0/0'
 expect_fail connected-ipv6-range "must name individual" "$work/rel" "${minimal[@]}" "${connected[@]}" \
   --set 'networkPolicy.licensingAgent.egressTo[0].ipBlock.cidr=2000::/32'
+expect_fail connected-api-wide-egress "its control-plane subnet" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.apiServer.egressTo[1].ipBlock.cidr=0.0.0.0/0'
+expect_fail connected-api-subnet-too-wide "its control-plane subnet" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.apiServer.egressTo[1].ipBlock.cidr=172.16.0.0/15'
+expect_fail connected-api-ipv6-too-wide "its control-plane subnet" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.apiServer.egressTo[1].ipBlock.cidr=2001:db8::/63'
+# A managed control plane changes its addresses: the site names the control-plane subnet.
+render released-protected-connected-subnet "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set 'networkPolicy.apiServer.egressTo[1].ipBlock.cidr=172.18.0.0/24' \
+  --set 'networkPolicy.apiServer.egressTo[2].ipBlock.cidr=2001:db8:0:1::/64'
 expect_fail connected-api-ports-empty "needs networkPolicy.apiServer.egressPorts" "$work/rel" "${minimal[@]}" "${connected[@]}" \
   --set networkPolicy.apiServer.egressPorts=null
 expect_fail connected-api-ports-other "allows only ports 443 and 6443" "$work/rel" "${minimal[@]}" "${connected[@]}" \
@@ -290,7 +300,7 @@ expect_fail offline-egress "needs networkPolicy.apiServer.egressTo" "$off_chart"
 
 # No other profile, online or offline, tells the agent to fetch a data grant.
 with_grant="$(cd "$work" && grep -l 'DMCH_PROTECTED_GRANT' ./*.yaml | sort | tr '\n' ' ')"
-if [ "$with_grant" = "./released-protected-connected-folder.yaml ./released-protected-connected-ipv6.yaml ./released-protected-connected.yaml " ]; then
+if [ "$with_grant" = "./released-protected-connected-folder.yaml ./released-protected-connected-ipv6.yaml ./released-protected-connected-subnet.yaml ./released-protected-connected.yaml " ]; then
   pass "data grant only with connectedProtected"; else bad "data grant only with connectedProtected: $with_grant"; fi
 
 if [ "$failed" != 0 ]; then echo "chart checks FAILED" >&2; exit 1; fi

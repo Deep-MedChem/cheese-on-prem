@@ -8,7 +8,8 @@ platform:
     vast-2026-h2: { enabled: true }
 networkPolicy:
   apiServer:
-    egressTo: []                            # required: Kubernetes API addresses, one /32 each;
+    egressTo: []                            # required: Kubernetes API addresses, one /32 each, or the
+                                            # control-plane subnet on a managed cluster;
                                             # site-install identity prints them (airgap.md, Cluster licence)
 offline:
   importNode: node-1                        # the node holding the media, for the import Job

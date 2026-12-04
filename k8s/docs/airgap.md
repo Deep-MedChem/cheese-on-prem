@@ -149,14 +149,16 @@ kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes \
 ```
 
 List both kinds: many network plugins see the API server's own address and port (often 6443),
-not the Service address. In `site.yaml`:
+not the Service address. A managed control plane (EKS, AKS, GKE) replaces its API server addresses
+without notice: list the control-plane subnet there instead, or the API loses the check when they
+change. In `site.yaml`:
 
 ```yaml
 platform:
   licence: { clusterBound: true }
 networkPolicy:
   apiServer:
-    egressTo:                       # the addresses above, one /32 each
+    egressTo:                       # the addresses above, one /32 each, or the control-plane subnet
       - ipBlock: { cidr: 10.96.0.1/32 }
       - ipBlock: { cidr: 172.18.0.2/32 }
     # egressPorts: [443, 6443]      # the default; add the API server's port if it differs

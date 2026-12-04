@@ -17,13 +17,23 @@ Use the `cheese` executable at the root of your verified Kubernetes kit. From th
 
 Both licences follow the cluster across worker replacements. Image and database transfer use your staging host and internal registry in both guides. Permission for the licensing agent to connect does not imply permission for application workloads to download data. If your handoff omits the mode, release, add-on or approved catalogue list, give the delivery contact the missing field before installing. An operator using an assistant can also give it the [site operator instructions](AGENTS.md).
 
-The connected agent activates the customer key at `https://licensing.deepmedchem.com` and renews its lease automatically. It also fetches the protected data grant for that activation; you handle no grant file. For the offline mode, send the UID and recipient public key together so DeepMedChem can return the signed licence and grant in one delivery. Your delivery contact provides the verified CLI kit for the identity step; an administrator can also obtain the UID with `kubectl --context "$CONTEXT" get namespace kube-system -o jsonpath='{.metadata.uid}'`.
+The connected agent activates the customer key at `https://licensing.deepmedchem.com` and renews its lease automatically. It also fetches the protected data grant for that activation; you handle no grant file. For the offline mode, send the UID and recipient public key together so DeepMedChem can return the signed licence and grant in one delivery. Read the UID with `kubectl --context "$CONTEXT" get namespace kube-system -o jsonpath='{.metadata.uid}'`. You do not need the kit for this step; `./cheese identity` from the kit prints the same value.
 
 ## Prepare the site
 
 1. Give DeepMedChem your chosen mode, Kubernetes version, namespace, registry Docker endpoint and repository key, approved database IDs, StorageClass or claim, ingress class, HTTPS hostname and access-control requirements. Name the people who will receive the private handoff and review a test search. Exchange credential values through the restricted 1Password handoff.
 2. Provide Linux/amd64 workers, a CNI enforcing NetworkPolicy, internal DNS, a TLS certificate trusted by your clients and storage reachable from the workers eligible to run CHEESE. Use the allocatable memory, disk and scratch requirements of your **specific catalogue roster**. Protected libraries use non-swapping memory at runtime. Allow room on the data volume for the active and rollback releases, plus staging space for an update.
-3. On the site workstation, have Bash, kubectl, Helm 3, crane, OpenSSL 3, sha256sum and Python 3.9+ with PyYAML. Use a Linux workstation: the protected installer does not support Helm 4 or LibreSSL. For disconnected Python SDK use, bring the supplied wheelhouse and matching Python interpreter. Select the intended context and verify the site identity. The installer needs namespace deployment permissions and the scoped grant for reading the identity of the `kube-system` namespace. Your platform administrator can provision the required permissions.
+   For the 2026.12.0 roster of one stock catalogue and eight protected libraries, plan for:
+
+   | Resource | Size |
+   | --- | --- |
+   | Worker memory | 128 GiB on the worker that runs the search API. The API requests 99 GiB and uses no swap. |
+   | Data volume | 100 GiB. The encrypted packages take about 42 GB, the stock catalogue and model under 1 GB. The rest is room for a rollback release and update staging. |
+   | Media staging | About 42 GB on the staging host, and again on the media worker during import. |
+   | Warm-up | 33 to 38 minutes after every API start before searches are served. |
+
+   One worker is enough to run CHEESE. A second eligible worker in the zone of the data volume lets the API move during maintenance. A smaller roster needs less; ask your delivery contact for its figures.
+3. On the site workstation, have Bash, kubectl, Helm 3, crane, OpenSSL 3, sha256sum and Python 3.9+ with PyYAML. Use a Linux workstation: the protected installer does not support Helm 4 or LibreSSL. For disconnected Python SDK use, take the wheelhouse from `sdk/wheelhouse` on the stock media (its files are in the same `SHA256SUMS`) and a matching Python interpreter. Select the intended context and verify the site identity. The installer needs namespace deployment permissions and the scoped grant for reading the identity of the `kube-system` namespace. Your platform administrator can provision the required permissions.
    The *installer account* also reads the `kubernetes` Service and lists its EndpointSlices in `default`. Check with the same account that will install the release. Each command below should print `yes`.
 
    ```bash
@@ -37,7 +47,7 @@ The connected agent activates the customer key at `https://licensing.deepmedchem
 
 ```bash
 umask 077
-./cheese identity --context "$CONTEXT"
+kubectl --context "$CONTEXT" get namespace kube-system -o jsonpath='{.metadata.uid}{"\n"}'
 # First registration only. On a repeat visit, use the existing private key.
 if [ -e recipient.pem ]; then
   echo "Using the existing site key"
@@ -49,6 +59,31 @@ openssl pkey -in recipient.pem -pubout -out recipient.pub.pem &&
 ```
 
 Send the printed namespace UID, `recipient.pub.pem`, and the SHA-256 printed for its raw X25519 public key. Confirm the fingerprint with the delivery contact through the agreed second channel.
+
+### Kubernetes API addresses
+
+The search API confirms the cluster identity through the Kubernetes API when it starts and once a day, and that is its only permitted egress. Your site values list where it may connect under `networkPolicy.apiServer.egressTo`. The installer compares the list with the live `kubernetes` Service and its EndpointSlices before it writes anything.
+
+- **Self-managed control plane.** List the Service address and each API server address as a single address (`/32`, or `/128` on IPv6).
+- **Managed control plane (EKS, AKS, GKE).** The provider replaces the API server addresses without notice. List the Service address and the control-plane subnet instead: on EKS, the cluster subnets chosen when the cluster was created. List every one of them, up to 16: a subnet may hold no API server today and receive one later. A block may be `/16` or narrower (`/64` on IPv6) and must be private address space. The API pod can reach every address in a listed block on the API ports.
+
+```yaml
+networkPolicy:
+  apiServer:
+    egressTo:
+      - ipBlock: { cidr: 10.100.0.1/32 }      # kubernetes Service
+      - ipBlock: { cidr: 192.168.64.0/19 }    # control-plane subnet
+      - ipBlock: { cidr: 192.168.96.0/19 }
+    egressPorts: [443]
+```
+
+```bash
+kubectl --context "$CONTEXT" -n default get service kubernetes -o jsonpath='{.spec.clusterIP}{"\n"}'
+kubectl --context "$CONTEXT" -n default get endpointslices -l kubernetes.io/service-name=kubernetes \
+  -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]}{"\n"}{end}'
+```
+
+If the installer reports API addresses that your site values do not cover, the control plane has moved. Add the addresses or the subnet to the site values and to the import-only values, then repeat the command. On an installed site run `./cheese update --site "$SITE"` with the corrected values. A running API whose policy no longer covers the control plane keeps serving for up to 7 days while it retries, and cannot start again until the values are corrected.
 
 ## Receive and stage the release
 
@@ -71,9 +106,9 @@ printf '%s  %s\n' "$EXPECTED_SHA256" "$ARCHIVE" | sha256sum -c - &&
   (cd "$ARCHIVE_ROOT" && sha256sum -c --quiet SHA256SUMS)
 ```
 
-For Artifactory, request the **Docker registry endpoint** and repository key from the registry administrator. For example, image names under a path-based registry may begin with `registry.example.org/cheese/`. Use a registry of your own: the protected renderer refuses an AWS ECR address (`is not a site mirror`). Authenticate to the registry host using the site's push credential on the staging host. Use a separate read-only robot credential for the Kubernetes image-pull Secret. Install the site's CA on the staging host and every eligible worker. Use the delivered image inventory and mirroring commands, then verify every mirrored reference with `crane digest` against the handoff. Copy each image by the digest in the handoff with `crane copy SOURCE@sha256:… TARGET@sha256:…` and no `--platform` option: a single-platform copy has a different digest, and the push fails or the installer refuses the image. Include the protected API and paired UI and, for connected licensing, the agent. Mirror the ordinary backend and UI pair named in the kit's `release.yaml` as well: the stock import Job runs the ordinary backend image. A successful push of the base images alone covers only part of the delivery.
+For Artifactory, request the **Docker registry endpoint** and repository key from the registry administrator. For example, image names under a path-based registry may begin with `registry.example.org/cheese/`. Use a registry of your own: the protected renderer refuses an AWS ECR address (`is not a site mirror`). Without Artifactory, any OCI registry that every eligible worker can pull from will do, including one you run inside the cluster. Give it storage that survives the loss of a worker, or the API cannot start on another one. Authenticate to the registry host using the site's push credential on the staging host. Use a separate read-only robot credential for the Kubernetes image-pull Secret. Install the site's CA on the staging host and every eligible worker. Use the delivered image inventory and mirroring commands, then verify every mirrored reference with `crane digest` against the handoff. Copy each image by the digest in the handoff with `crane copy SOURCE@sha256:… TARGET@sha256:…` and no `--platform` option: a single-platform copy has a different digest, and the push fails or the installer refuses the image. Include the protected API and paired UI and, for connected licensing, the agent. Mirror the ordinary backend and UI pair named in the kit's `release.yaml` as well: the stock import Job runs the ordinary backend image. A successful push of the base images alone covers only part of the delivery.
 
-Prepare the dedicated namespace, default-deny egress policy, storage, image-pull Secret and site ingress using the names in your handoff. The installer requires the image-pull Secret `cheese-registry` of type `kubernetes.io/dockerconfigjson` in the namespace, even when your registry allows anonymous pulls. Without it, `activate` and `install` stop with `no registry credential Secret cheese-registry`. Create it from a private Docker config file holding the read-only robot credential, or with an empty credential list for an anonymous registry:
+Prepare the dedicated namespace, default-deny egress policy, storage, image-pull Secret and site ingress using the names in your handoff. Create the Ingress yourself, outside the Helm release: the protected installer refuses a release that contains one. Route your HTTPS hostname to the Service `cheese-platform-ui` on its `http` port (3000); the UI forwards API requests itself. The installer requires the image-pull Secret `cheese-registry` of type `kubernetes.io/dockerconfigjson` in the namespace, even when your registry allows anonymous pulls. Without it, `activate` and `install` stop with `no registry credential Secret cheese-registry`. Create it from a private Docker config file holding the read-only robot credential, or with an empty credential list for an anonymous registry:
 
 ```bash
 # Read-only robot credential, from a private Docker config file
