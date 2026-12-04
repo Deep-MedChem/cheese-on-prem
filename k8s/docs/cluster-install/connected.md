@@ -1,56 +1,118 @@
 # Install with a connected cluster licence
 
-Complete the [site preparation and media checks](README.md) first. Allow the licensing agent outbound HTTPS only to the licensing origin approved in your handoff, plus the required internal DNS and Kubernetes API routes. The search API uses the internal Kubernetes API to confirm cluster identity. Keep usage forwarding disabled. The application's images and data arrive through your internal mirror and staging process.
+Complete the [site preparation](README.md#prepare-the-site) first. Allow the licensing agent outbound HTTPS only to the licensing origin approved in your handoff, plus the required internal DNS and Kubernetes API routes. The search API uses the internal Kubernetes API to confirm cluster identity. Keep usage forwarding disabled. The application's images and data arrive through your internal mirror and staging process.
 
-1. Use a fresh site namespace and release. Prepare the data PVC and a **separate ReadWriteMany licensing-state PVC** (see [ReadWriteMany state claim](#readwritemany-state-claim)). Its licensing directory must be writable by the single agent (UID 2112, GID 0) and its lease readable by the API (UID 10001). Create the named Kubernetes Secret from the customer activation key in 1Password using the key name `licenseKey`. Keep the value out of values files, transcripts and shell arguments.
-2. From the verified handoff, enter the site-specific licensing origin and approved addresses, agent digest, state claim and existing Secret name in the connected policy. Compare the internal API addresses and ports with the target cluster. On a managed control plane list the control-plane subnet, as described under [Kubernetes API addresses](README.md#kubernetes-api-addresses). Use the supplied connected site values and add-on. The kit's `values-offline.yaml` is always applied first and turns on offline mode, so the connected site values must turn it off again. Otherwise the chart stops with `connected protected licensing requires the online agent and does not use offline licence settings`. Check that your site values contain at least:
+Everything you need is in your 1Password item and the delivery. You make your own recipient key at the site and send nothing to DeepMedChem: no key, no lease, no identity reply. The delivered packages are the same for every site. The licensing service issues a small header per package for your key, and `personalise` puts it on the packages you imported. If DeepMedChem prepared packages for a key you sent beforehand, follow [Packages prepared for a key you sent](#packages-prepared-for-a-key-you-sent) instead.
 
-```yaml
-offline:
-  enabled: false                 # values-offline.yaml sets true
-licensingAgent:
-  enabled: true
-  prepareDataDir: { enabled: false }   # you prepare the licensing directory yourself
-platform:
-  licence:
-    connectedProtected: true
-    existingSecret: ""           # no offline licence Secret
-data:
-  existingClaim: cheese-data
-  stateClaim: cheese-licensing-state
-```
-3. In the operator file set `connected_policy` to the approved JSON policy and omit `cluster_licence` and `grant`. Your handoff includes the key, compatible kit and add-on, site values, approved profile and image references. From the verified kit, start the agent. It contacts the licensing service itself, activates the key and fetches the signed data grant for this activation and cluster.
+Run the steps in order on the Linux staging workstation. The `./cheese` commands run from the verified kit directory. Messages from the installer name its own commands as `protected-site …`; run the `./cheese` command of the same name (`deploy` is `./cheese install`).
 
-```bash
-./cheese activate --site "$SITE"
-```
+1. **Get the delivery.** [Download the delivery](README.md#download-the-delivery), then check and extract the kit and add-on archives as described under [Receive and stage the release](README.md#receive-and-stage-the-release). It worked when every `sha256sum -c` line ends in `OK` and `./cheese --version` prints the release in your item.
+2. **Mirror the images.** [Push the images to your registry](README.md#push-the-images-to-your-registry): the ordinary pair, the protected API, its paired UI and the licensing agent. It worked when `crane digest` prints the handoff digest for each.
+3. **Prepare the namespace.** Use a fresh site namespace and release. Create the default-deny egress policy, the image-pull Secret and the Ingress as described under [Receive and stage the release](README.md#receive-and-stage-the-release). Prepare the data PVC and a **separate ReadWriteMany licensing-state PVC** (see [ReadWriteMany state claim](#readwritemany-state-claim)). Its licensing directory must be writable by the single agent (UID 2112, GID 0) and its lease readable by the API (UID 10001). Create the named Kubernetes Secret from the customer activation key in 1Password using the key name `licenseKey`. Keep the value out of values files, transcripts and shell arguments.
+4. **Fill in the site files.** From the verified handoff, enter the site-specific licensing origin and approved addresses, agent digest, state claim and existing Secret name in the connected policy. Compare the internal API addresses and ports with the target cluster. On a managed control plane list the control-plane subnet, as described under [Kubernetes API addresses](README.md#kubernetes-api-addresses). Use the supplied connected site values and add-on. The kit's `values-offline.yaml` is always applied first and turns on offline mode, so the connected site values must turn it off again. Otherwise the chart stops with `connected protected licensing requires the online agent and does not use offline licence settings`. Check that your site values contain at least:
 
-4. The command returns when the agent has written its signed lease and the data grant to the state PVC. You do not wait for, download or store a grant file, and you send nothing back to DeepMedChem. To see it yourself:
+   ```yaml
+   offline:
+     enabled: false                 # values-offline.yaml sets true
+   licensingAgent:
+     enabled: true
+     prepareDataDir: { enabled: false }   # you prepare the licensing directory yourself
+   platform:
+     licence:
+       connectedProtected: true
+       existingSecret: ""           # no offline licence Secret
+   data:
+     existingClaim: cheese-data
+     stateClaim: cheese-licensing-state
+   ```
 
-```bash
-kubectl --context "$CONTEXT" -n <namespace> logs deploy/dmch-licensing-agent -c agent | grep 'protected data grant'
-# INFO protected data grant written: expires 2027-08-28
-kubectl --context "$CONTEXT" -n <namespace> exec deploy/dmch-licensing-agent -c agent -- ls /data/licensing
-# agent-state.json  cheese_license_file.json  protected_grant.json
-```
+   In the operator file ([operator.example.yaml](operator.example.yaml)) set these and omit `cluster_licence` and `grant`. The two key files do not exist yet; the next step makes them. Then set `SITE` to the absolute path of the operator file.
 
-   If `activate` reports that there is no data grant and the log says `protected data grant not available (404 no_protected_scope)`, the licence has no protected scope registered yet. Contact DeepMedChem; nothing is wrong at your site. The agent asks again at its next renewal (daily) or when its pod restarts. Then repeat `activate`. Keep the agent and state PVC in place. If you resume in a fresh shell, set `SITE` to the saved operator file and reopen the same verified kit.
+   ```yaml
+   connected_policy: ./connected.json
+   recipient_key: ./private/recipient.pem          # private half, stays at the site
+   recipient_public_key: ./recipient.pub.pem       # public half, given to every command
+   ```
 
-   Run `activate` once, before the first install. On an installed site it stops with `activate requires a new or agent-only installation`; you do not need it there. After a pod restart, reschedule or worker replacement the agent reuses the activation stored on the state claim. To confirm, compare the activation ID in `agent-state.json` before and after:
+5. **Make the recipient key pair,** once:
+
+   ```bash
+   mkdir -p -m 700 "$(dirname "$SITE")/private"
+   ./cheese keygen --site "$SITE"
+   ```
+
+   It prints both paths and the `fingerprint (sha256)` of the key. The private file has mode 0600 and is never replaced: a second run keeps it and prints the same fingerprint. Back it up now. The first key a licence is activated with stays bound to it, so a lost private key means asking DeepMedChem to reset the licence.
+6. **Activate.** The agent starts, activates the licence key with the licensing service and fetches the signed lease, the data grant and one package header per library for your key.
+
+   ```bash
+   ./cheese activate --site "$SITE"
+   ```
+
+   It worked when the last line starts with `The agent holds its signed lease, the data grant and the package headers for the recipient key`, followed by your fingerprint. This takes up to three minutes. Otherwise read the agent log and see [When activate stops](#when-activate-stops):
+
+   ```bash
+   kubectl --context "$CONTEXT" -n <namespace> logs deploy/dmch-licensing-agent -c agent | tail
+   ```
+
+7. **Import the data.** [Import the selected stock catalogues and model](README.md#import-the-stock-catalogues-and-model) onto the data claim. Copy the encrypted packages from the delivery into their own directory on the media worker, then import them:
+
+   ```bash
+   ./cheese import-stock --site "$SITE" --media "$STOCK_MEDIA" --data "$MOUNTED_DATA_PVC" --digest "$CORE_CHECKSUM_DIGEST"
+   ./cheese import --site "$SITE" --media "$PACKAGE_DIR_ON_MEDIA_NODE"
+   ```
+
+   The stock import worked when each selected release and the model reports `ok` or `present`. The package import ends with `<n> protected packages are on volume claim <claim>. Next: protected-site personalise`.
+8. **Personalise the packages.** This verifies the grant and the headers on your workstation, then writes your header over the first bytes of each imported package. The data is not copied. Allow the time of one read of the packages.
+
+   ```bash
+   ./cheese personalise --site "$SITE"
+   ```
+
+   It worked when it ends with `<n> protected packages on volume claim <claim> carry the headers for site <site id> and recipient key <fingerprint>`. After an error or interruption run it again: finished packages are checked and left alone.
+9. **Install.**
+
+   ```bash
+   ./cheese install --site "$SITE"
+   ```
+
+   It worked when it prints `CHEESE <release> with <n> protected libraries is installed and verified` and the expiry date of the stored data grant. Allow for the [warm-up](README.md#verify-the-site-and-operate-it) before that line. If it says the packages do not carry the headers of the agent's grant, run step 8 and then this step again.
+10. **Verify** through your site URL, as described under [Verify the site and operate it](README.md#verify-the-site-and-operate-it):
+
+    ```bash
+    ./cheese verify --site "$SITE"
+    ```
+
+    It worked when the command exits 0 after checking the catalogue and one search per library.
+
+If you resume in a fresh shell, set `SITE` to the saved operator file and reopen the same verified kit. Every step can be repeated.
+
+## When activate stops
+
+The agent stays installed and activated in each case. Keep it and the state PVC in place.
+
+| What you see | What to do |
+| --- | --- |
+| Agent log: `recipient_mismatch`. `activate` ends with `registered for a different recipient key`, or `data grant is for the recipient key …, not for --recipient-public-key`. | The key file is not the one this licence was first activated with. Put the original `recipient_key` and `recipient_public_key` files back and repeat `activate`. If the private key is lost, contact DeepMedChem. |
+| Agent log: `protected data grant not available (404 no_protected_scope)`. | The licence is not yet registered for protected data. Contact DeepMedChem; nothing is wrong at your site. Then repeat `activate`. |
+| `the agent has written no data grant` after the three minutes, without either line above (for example `503` in the log). | The grant is not there yet. Repeat `activate`. The agent also asks again by itself at its daily renewal and when its pod restarts. |
+| `the agent holds no package header for …` | Restart the agent with the `rollout restart` command that `activate` prints, then repeat `activate`. |
+| `activate requires a new or agent-only installation` | The site is already installed. You do not need `activate` there. |
+
+Run `activate` before the first install only. After a pod restart, reschedule or worker replacement the agent reuses the activation stored on the state claim. To confirm, compare the activation ID before and after:
 
 ```bash
 kubectl --context "$CONTEXT" -n <namespace> exec deploy/dmch-licensing-agent -c agent -- cat /data/licensing/agent-state.json
 ```
-5. [Import the selected stock catalogues and model](README.md#import-the-stock-catalogues-and-model) onto the data claim. Stage the encrypted packages in their own media directory, then run:
 
-```bash
-./cheese import --site "$SITE" --media "$PACKAGE_DIR_ON_MEDIA_NODE"
-./cheese install --site "$SITE"
-```
+## Renewal
 
-[Verify the site](README.md#verify-the-site-and-operate-it). Routine lease renewal reuses the activation and the API reads the renewed lease in place. The data grant has its own expiry. In its last 14 days the agent fetches a replacement at a daily renewal. The grant ends with your licence, so a trial licence of two weeks or less is in that window from its first day. The running API does not read the agent's file: it uses the copy that `install` verified and stored in the cluster. Once the agent log shows a new `protected data grant written`, run `./cheese update --site "$SITE"` in a maintenance window before the old grant expires; the API restarts with the new copy. If you do not, the stored copy goes stale and the API stops when it expires. When the agent has to activate again, it fetches a grant for the new activation at once; the stored copy is bound to the old one, so run `./cheese update --site "$SITE"` then too. A rebuilt cluster is a new installation: start again at step 1.
+Routine lease renewal reuses the activation and the API reads the renewed lease in place. The data grant has its own expiry. In its last 14 days the agent fetches a replacement at a daily renewal. The grant ends with your licence, so a trial licence of two weeks or less is in that window from its first day. The running API does not read the agent's file: it uses the copy that `install` verified and stored in the cluster. Once the agent log shows a new `protected data grant written`, run `./cheese update --site "$SITE"` in a maintenance window before the old grant expires; the API restarts with the new copy. If you do not, the stored copy goes stale and the API stops when it expires. When the agent has to activate again, it fetches a grant for the new activation at once; the stored copy is bound to the old one, so run `./cheese update --site "$SITE"` then too. A renewed grant names the same headers, so the packages stay as they are. If `update` ever says the packages do not carry the headers of the agent's grant, run `./cheese personalise --site "$SITE"` and then `update`. After importing new protected packages for an update, run `personalise` before `update` as well. A rebuilt cluster is a new installation: start again at step 3.
 
-If DeepMedChem issues your grant by hand instead, set `grant` in `operator.yaml` to that file. It is verified the same way and takes precedence. `./cheese activate --site "$SITE" --output "$INITIAL_LEASE"` also exports the signed lease for that procedure.
+## Packages prepared for a key you sent
+
+Use this path only when your handoff says the packages were built for a recipient public key you sent to DeepMedChem ([Prepare the site](README.md#prepare-the-site), step 4). Leave `recipient_public_key` out of the operator file and set `recipient_key` to the private key you already hold. Skip steps 5 and 8: run `activate`, the two imports, `install` and `verify`. `activate` then ends with `The agent holds its signed lease and the data grant`.
+
+If DeepMedChem issues your grant by hand on this path, set `grant` in `operator.yaml` to that file. It is verified the same way and takes precedence. `./cheese activate --site "$SITE" --output "$INITIAL_LEASE"` also exports the signed lease for that procedure. A site with `recipient_public_key` always uses the grant its agent fetched.
 
 ## ReadWriteMany state claim
 

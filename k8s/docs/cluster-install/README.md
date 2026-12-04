@@ -13,7 +13,7 @@ Use the `cheese` executable at the root of your verified Kubernetes kit. From th
 | Your site's network policy | Your installation guide | What you receive for licensing |
 | --- | --- | --- |
 | CHEESE runs without internet access | [Offline cluster licence](offline.md) | A signed file for the cluster and a matching signed data grant |
-| One licensing agent may reach the approved licensing service over HTTPS | [Connected cluster licence](connected.md) | An activation key. The agent fetches the signed data grant itself |
+| One licensing agent may reach the approved licensing service over HTTPS | [Connected cluster licence](connected.md) | An activation key. You make your own recipient key and the agent fetches the signed data grant itself |
 
 Both licences follow the cluster across worker replacements. Image and database transfer use your staging host and internal registry in both guides. Permission for the licensing agent to connect does not imply permission for application workloads to download data. If your handoff omits the mode, release, add-on or approved catalogue list, give the delivery contact the missing field before installing. An operator using an assistant can also give it the [site operator instructions](AGENTS.md).
 
@@ -43,7 +43,7 @@ The connected agent activates the customer key at `https://licensing.deepmedchem
    kubectl --context "$CONTEXT" auth can-i list endpointslices.discovery.k8s.io -n default
    ```
 
-4. Generate the site's X25519 recipient key on a private filesystem. Keep a recoverable private copy under site control. Send the **public** key, its verified fingerprint and site identifier to your delivery contact. For initial registration, run the commands below in an empty private directory. For an existing site, reuse its key. Rebuilding the cluster changes the UID.
+4. **Offline licence only.** A connected site makes its key later with `./cheese keygen` and sends nothing: continue with [Receive and stage the release](#receive-and-stage-the-release). Generate the site's X25519 recipient key on a private filesystem. Keep a recoverable private copy under site control. Send the **public** key, its verified fingerprint and site identifier to your delivery contact. For initial registration, run the commands below in an empty private directory. For an existing site, reuse its key. Rebuilding the cluster changes the UID.
 
 ```bash
 umask 077
@@ -87,7 +87,7 @@ If the installer reports API addresses that your site values do not cover, the c
 
 ## Receive and stage the release
 
-Open your recipient-restricted 1Password share. Retrieve the release media through its transfer location on the approved staging workstation, or receive it on approved offline media. Use the independently supplied SHA-256 values to check the kit and add-on **before extraction**, then check their `SHA256SUMS`. Verify the release manifest, profile, trust-key fingerprints, image digests, model and selected database versions against the same item. Use your site's prefilled values and mode-specific add-on. Keep the previous working set together for recovery.
+Open your recipient-restricted 1Password share. [Download the delivery](#download-the-delivery) with the links in the item on the approved staging workstation, or receive it on approved offline media. Use the independently supplied SHA-256 values to check the kit and add-on **before extraction**, then check their `SHA256SUMS`. Verify the release manifest, profile, trust-key fingerprints, image digests, model and selected database versions against the same item. Use your site's prefilled values and mode-specific add-on. Keep the previous working set together for recovery.
 
 Your delivery contact supplies a prefilled operator file based on [operator.example.yaml](operator.example.yaml). Save it as `operator.yaml` in your private site directory, alongside the supplied Helm values and profile. Set `SITE` to its absolute path for the examples below. The operator file contains paths to credentials. Store the credential values in the private files. Relative paths in `operator.yaml` resolve beside that file. Keep a versioned copy with each approved release. Copy archive and profile SHA-256 values as 64 hex digits. Copy the full runtime image reference, including its registry path and `@sha256:` digest.
 
@@ -106,7 +106,7 @@ printf '%s  %s\n' "$EXPECTED_SHA256" "$ARCHIVE" | sha256sum -c - &&
   (cd "$ARCHIVE_ROOT" && sha256sum -c --quiet SHA256SUMS)
 ```
 
-For Artifactory, request the **Docker registry endpoint** and repository key from the registry administrator. For example, image names under a path-based registry may begin with `registry.example.org/cheese/`. Use a registry of your own: the protected renderer refuses an AWS ECR address (`is not a site mirror`). Without Artifactory, any OCI registry that every eligible worker can pull from will do, including one you run inside the cluster. Give it storage that survives the loss of a worker, or the API cannot start on another one. Authenticate to the registry host using the site's push credential on the staging host. Use a separate read-only robot credential for the Kubernetes image-pull Secret. Install the site's CA on the staging host and every eligible worker. Use the delivered image inventory and mirroring commands, then verify every mirrored reference with `crane digest` against the handoff. Copy each image by the digest in the handoff with `crane copy SOURCE@sha256:… TARGET@sha256:…` and no `--platform` option: a single-platform copy has a different digest, and the push fails or the installer refuses the image. Include the protected API and paired UI and, for connected licensing, the agent. Mirror the ordinary backend and UI pair named in the kit's `release.yaml` as well: the stock import Job runs the ordinary backend image. A successful push of the base images alone covers only part of the delivery.
+For Artifactory, request the **Docker registry endpoint** and repository key from the registry administrator. For example, image names under a path-based registry may begin with `registry.example.org/cheese/`. Use a registry of your own: the protected renderer refuses an AWS ECR address (`is not a site mirror`). Without Artifactory, any OCI registry that every eligible worker can pull from will do, including one you run inside the cluster. Give it storage that survives the loss of a worker, or the API cannot start on another one. Authenticate to the registry host using the site's push credential on the staging host. Use a separate read-only robot credential for the Kubernetes image-pull Secret. Install the site's CA on the staging host and every eligible worker. [Push the delivered images](#push-the-images-to-your-registry) and verify every mirrored reference with `crane digest` against the handoff. Include the protected API and paired UI and, for connected licensing, the agent. Mirror the ordinary backend and UI pair named in the kit's `release.yaml` as well: the stock import Job runs the ordinary backend image. A successful push of the base images alone covers only part of the delivery.
 
 Prepare the dedicated namespace, default-deny egress policy, storage, image-pull Secret and site ingress using the names in your handoff. Create the Ingress yourself, outside the Helm release: the protected installer refuses a release that contains one. Route your HTTPS hostname to the Service `cheese-platform-ui` on its `http` port (3000); the UI forwards API requests itself. The installer requires the image-pull Secret `cheese-registry` of type `kubernetes.io/dockerconfigjson` in the namespace, even when your registry allows anonymous pulls. Without it, `activate` and `install` stop with `no registry credential Secret cheese-registry`. Create it from a private Docker config file holding the read-only robot credential, or with an empty credential list for an anonymous registry:
 
@@ -120,6 +120,50 @@ kubectl --context "$CONTEXT" -n <namespace> create secret generic cheese-registr
 ```
 
 The import job may need a narrowly scoped mount on the media worker. The search API must remain schedulable on another eligible worker. Follow **only the licence guide selected above** to activate and deploy.
+
+## Download the delivery
+
+Use this section when your 1Password item carries the two files `downloads.txt` and `SHA256SUMS`. You need no DeepMedChem or AWS account. Each line of `downloads.txt` is a file path, a space and an HTTPS link. **The links are secrets**: anyone who has one can download that file. Keep `downloads.txt` in a private directory and out of tickets, chat and assistant prompts. The links expire 7 days after they were made.
+
+Have free disk for the whole delivery on the staging workstation: about 42 GB for the protected libraries of the 2026.12.0 roster, plus the stock media and the images. Save both files in a private directory and run there:
+
+```bash
+mkdir -p delivery && cd delivery
+while read -r path url; do curl -fL --retry 5 -C - --create-dirs -o "$path" "$url" || break; done < ../downloads.txt
+sha256sum -c ../SHA256SUMS
+```
+
+It worked when `sha256sum` prints `OK` for every file and no warning. The loop stops at the first file it cannot fetch.
+
+- **Interrupted, or a file is reported `FAILED`.** Run the loop again. It resumes a partial file and skips the bytes it already has. Then repeat the `sha256sum` line. If the same file fails again, delete that file and run the loop once more.
+- **`The requested URL returned error: 403`.** The links have expired. Ask your delivery contact for a new `downloads.txt`. The files you already have stay valid.
+
+The `delivery` folder now holds the kit and add-on archives, the stock media, the encrypted packages and one folder per image under `images/`. Continue with the archive check under [Receive and stage the release](#receive-and-stage-the-release).
+
+## Push the images to your registry
+
+Each folder under `images/` in the delivery is one image as an OCI layout, already checked by `SHA256SUMS`. You push the folders from your disk. No access to a DeepMedChem registry is needed. Log in to your registry with the push credential, then push the ordinary backend and UI pair from the verified kit directory. `--registry` is your Docker registry endpoint and repository key, the same value as `onprem.registry` in your site values:
+
+```bash
+crane auth login registry.example.org -u <site-push-user> --password-stdin < /private/push-token
+./transfer-images import --registry registry.example.org/cheese \
+  --release release.yaml --release-sha256 <release.yaml sha256 from the item> --media "$DELIVERY/images"
+```
+
+It prints one line per image with its digest, and fails unless the registry serves the release digest. Repeat it after an error.
+
+Push every other folder (the protected API, its paired UI and, for connected licensing, the agent) to the repository and digest your handoff gives for that image:
+
+```bash
+DIGEST=sha256:<digest of this image from the handoff>
+TARGET=registry.example.org/cheese/<repository from the handoff>
+crane push "$DELIVERY/images/<folder>" "$TARGET:sha256-${DIGEST#sha256:}"
+crane digest "$TARGET:sha256-${DIGEST#sha256:}"      # must print the value of DIGEST
+```
+
+The folder is pushed whole, with every platform, so the digest stays the one in the handoff. Your values and operator file keep referring to the image as `<repository>@sha256:…`.
+
+If you have pull access to a source registry instead of folders, copy each image by the digest in the handoff with `crane copy SOURCE@sha256:… TARGET@sha256:…` and no `--platform` option: a single-platform copy has a different digest, and the push fails or the installer refuses the image.
 
 ## Import the stock catalogues and model
 
