@@ -25,12 +25,45 @@ The connected agent activates the customer key at `https://licensing.deepmedchem
 2. Provide Linux/amd64 workers, a CNI enforcing NetworkPolicy, internal DNS, a TLS certificate trusted by your clients and storage reachable from the workers eligible to run CHEESE. Use the allocatable memory, disk and scratch requirements of your **specific catalogue roster**. Protected libraries use non-swapping memory at runtime. Allow room on the data volume for the active and rollback releases, plus staging space for an update.
    The protected 2026.12.0 rehearsal used eight synthon libraries and one enumerated in-stock catalogue. Use these figures for that selection:
 
-   | Resource | Rehearsal configuration or observation |
+   **Recommended setup**
+
+   | Item | Recommendation | Why |
+   | --- | --- | --- |
+   | Worker for the API | One Linux/amd64 node with 16 vCPU and 128 GiB RAM, reserved for CHEESE by a label and taint. | The API pod requests 99 GiB of memory and must fit on one node. A 128 GiB node offers about 121 GiB **allocatable**. A 96 GiB node cannot schedule the pod. |
+   | Second worker | Optional. Same size, in the zone of the data volume, pulling from the same registry. | Without it, draining the worker stops search until the node returns and the libraries reload. |
+   | Swap | None. | Decrypted libraries live in memory-backed volumes that count toward the pod limit. |
+   | Data volume | 100 GiB ReadWriteOnce on SSD block storage. | The eight encrypted packages occupy 39.5 GiB (about 42 GB). The selected stock catalogue and model add less than 1 GB. The rest is room for an update and a rollback copy. |
+   | Licensing state | 1 GiB ReadWriteMany, connected mode only. | Shared by the licensing agent and the API. |
+   | Node disk | 50 GiB free for images and logs. Add about 42 GiB if the import reads staged media from the worker. | Pulled images take about 7 GiB on the node. The pods write almost nothing to node disk. |
+   | Registry | 5 GiB in Artifactory or another internal OCI registry. | The delivered images are about 3 GiB compressed. The rest is room for the next release. |
+   | Kubernetes | 1.28 or newer, a CNI enforcing NetworkPolicy, an ingress controller with a TLS certificate. | The chart refuses older versions. The rehearsal ran on Kubernetes 1.37. |
+   | First search after an API restart | Allow 26–38 minutes. Do not shorten the start-up probe. | The eight protected libraries load into memory before the API is ready. The chart waits up to two hours. |
+
+   **Pods of one installation**
+
+   Requests and limits as the 2026.12.0 kit renders them for this selection, with the memory measured in the rehearsal.
+
+   | Pod | Runs | CPU request | Memory request | Memory limit | Measured memory |
+   | --- | --- | ---: | ---: | ---: | ---: |
+   | API (`cheese-platform`) | Always, one replica | 2 (no limit) | 99 GiB | 99 GiB | 77 GiB peak |
+   | UI (`cheese-platform-ui`) | Always, one replica | 0.1 | 256 MiB | 1 GiB | 68 MiB |
+   | Licensing agent | Always, connected mode only | 0.01 (limit 0.2) | 32 MiB | 128 MiB | 19 MiB |
+   | Stock import job | Once per install or update | 0.5 | 256 MiB | 1 GiB | not recorded |
+   | Protected package import job | Once per install or update | 0.1 | 256 MiB | 256 MiB | not recorded |
+
+   Of the API's 77 GiB peak, 41 GiB are the decrypted libraries held in memory, about 22 GiB the search engine and the rest file cache. The limit of 99 GiB also covers protected scratch in memory.
+
+   **CPU measured on the 16 vCPU worker**
+
+   | Phase | Measured |
    | --- | --- |
-   | Search worker | 16 vCPU and 128 GiB RAM. One API process serves the selected libraries. CPU demand depends on query type and concurrency. |
-   | API pod | The protected profile requires at least 99 GiB for this roster. Check the rendered request and limit against the worker's **allocatable** memory, with room for other pods. Protected scratch in memory counts toward the pod limit. |
-   | Data volume | 100 GiB for this selection. The eight encrypted packages occupy about 42 GB (39.5 GiB). The selected stock catalogue and model add less than 1 GB. |
-   | First search after an API restart | Allow about 33–38 minutes for the eight protected libraries to load. |
+   | Loading the libraries at start | About 4 cores on average for 24–28 minutes. |
+   | Idle | Under 0.01 core. |
+   | One user, similarity search, 100 hits | 0.7–4.4 s per library, 3–4 CPU-seconds per search. |
+   | Four users searching all nine libraries in turn | About 5 cores, median response 2.8 s, slowest 5.0 s, no errors. |
+   | Eight or more simultaneous searches | The API answers HTTP 429 to the searches it cannot start at once. Retry them. Accepted searches finished within 6 s. |
+
+   A worker with fewer than 16 vCPU has not been tested. Shape, ESP and substructure searches under load have not been measured; CPU demand depends on query type and concurrency.
 
    For a different selection, get the release-specific media sizes from the delivery contact. Size **four locations** separately:
 
