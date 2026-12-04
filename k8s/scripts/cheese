@@ -119,6 +119,16 @@ class Site:
         if connected:
             common.extend(["--connected-policy", self.path("connected_policy")])
         helper = self.path("addon") / "protected-site"
+        # A connected site that makes its own recipient key gives the public half to every command.
+        public = ["--recipient-public-key", self.path("recipient_public_key")] if "recipient_public_key" in self.settings else []
+        if public and not connected:
+            raise ValueError("recipient_public_key is for a connected cluster licence; remove it")
+        if not public and action in ("keygen", "personalise"):
+            raise ValueError(f"{action} is only for a connected site that makes its own recipient key; "
+                             "set recipient_public_key in the site file")
+        common.extend(public)
+        if action == "keygen":
+            return [helper, "keygen", "--recipient-private-key", self.path("recipient_key"), *public]
         if action == "activate":
             if not connected:
                 raise ValueError("offline cluster files are issued by DeepMedChem; proceed to install")
@@ -126,6 +136,9 @@ class Site:
             return [helper, "activate", *common, *(["--license-output", args.output] if args.output else [])]
         if action == "import":
             return [helper, "import", *common, "--media", args.media]
+        if action == "personalise":
+            return [helper, "personalise", *common, "--publisher-key", self.path("publisher_key"),
+                    "--grant-issuer-key", self.path("grant_issuer_key")]
         if action == "update":
             self.installed()
             owner = subprocess.check_output(
@@ -154,9 +167,11 @@ def main():
     identity = commands.add_parser("identity", help="read the cluster UID for registration")
     identity.add_argument("--context", required=True)
     for name, help_text in {
+        "keygen": "make the recipient key pair of a connected site, once",
         "activate": "activate the connected agent and wait for its signed lease and data grant",
         "import": "import the protected packages from the media worker",
         "import-stock": "import signed stock catalogues and model on a mounted data claim",
+        "personalise": "fit the imported packages to the site's own recipient key",
         "install": "deploy and verify the site with the signed data grant",
         "update": "apply an approved update or renewal to an installed release",
         "status": "show the target, installed Helm revision and live site search check",

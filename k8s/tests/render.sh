@@ -136,6 +136,23 @@ if grep -A1 'name: DMCH_PROTECTED_GRANT_FILE$' "$work/released-protected-connect
 else
   bad "the data grant follows the licence folder"
 fi
+# Self-service: the site's recipient public key goes to the agent with the grant request, nowhere else.
+recipient_pem=$'-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAhSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=\n-----END PUBLIC KEY-----\n'
+render released-protected-connected-recipient "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set-string licensingAgent.recipientPublicKey="$recipient_pem"
+if [ "$(diff "$work/released-protected-connected-recipient.yaml" "$r" | grep -c '^[<>]')" = 2 ] \
+   && grep -A1 'name: DMCH_RECIPIENT_PUBLIC_KEY$' "$work/released-protected-connected-recipient.yaml" \
+      | grep -Fq 'value: "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEA'; then
+  pass "the recipient public key adds only the agent variable"
+else
+  bad "the recipient public key adds only the agent variable"
+fi
+expect_fail connected-recipient-private "must be the PEM of the recipient PUBLIC key" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set-string licensingAgent.recipientPublicKey=$'-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VuBCIEIA==\n-----END PRIVATE KEY-----\n'
+expect_fail connected-recipient-no-grant "needs licensingAgent.protectedGrantFile" "$work/rel" "${minimal[@]}" "${connected[@]}" \
+  --set licensingAgent.protectedGrantFile= --set-string licensingAgent.recipientPublicKey="$recipient_pem"
+expect_fail recipient-not-connected "only for connected protected licensing" "$work/rel" "${minimal[@]}" \
+  --set-string licensingAgent.recipientPublicKey="$recipient_pem"
 expect_fail connected-grant-other-folder "must be its own file in the folder" "$work/rel" "${minimal[@]}" "${connected[@]}" \
   --set licensingAgent.protectedGrantFile=grants/protected_grant.json
 expect_fail connected-grant-at-root "must be its own file in the folder" "$work/rel" "${minimal[@]}" "${connected[@]}" \
@@ -300,7 +317,7 @@ expect_fail offline-egress "needs networkPolicy.apiServer.egressTo" "$off_chart"
 
 # No other profile, online or offline, tells the agent to fetch a data grant.
 with_grant="$(cd "$work" && grep -l 'DMCH_PROTECTED_GRANT' ./*.yaml | sort | tr '\n' ' ')"
-if [ "$with_grant" = "./released-protected-connected-folder.yaml ./released-protected-connected-ipv6.yaml ./released-protected-connected-subnet.yaml ./released-protected-connected.yaml " ]; then
+if [ "$with_grant" = "./released-protected-connected-folder.yaml ./released-protected-connected-ipv6.yaml ./released-protected-connected-recipient.yaml ./released-protected-connected-subnet.yaml ./released-protected-connected.yaml " ]; then
   pass "data grant only with connectedProtected"; else bad "data grant only with connectedProtected: $with_grant"; fi
 
 if [ "$failed" != 0 ]; then echo "chart checks FAILED" >&2; exit 1; fi

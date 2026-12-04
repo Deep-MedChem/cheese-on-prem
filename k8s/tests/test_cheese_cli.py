@@ -122,6 +122,54 @@ if name == "verify-site":
             self.assertNotIn("--grant-file", self.calls[-1])
             self.assertIn("--recipient-private-key", self.calls[-1])
 
+    def test_connected_commands_are_unchanged_without_a_site_made_key(self):
+        self.config.pop("cluster_licence")
+        self.config.pop("grant")
+        self.config["connected_policy"] = "policy.json"
+        self.values["platform"]["licence"] = {"connectedProtected": True}
+        site = self.site
+        common = ["--context", "customer", "--namespace", "pilot", "--kit", str(self.kit),
+                  "--values", str(site / "values.yaml"), "--profile", str(site / "profile.json"),
+                  "--profile-sha256", "a" * 64, "--runtime-image", self.config["runtime_image"],
+                  "--connected-policy", str(site / "policy.json")]
+        keys = ["--recipient-private-key", str(site / "private.pem"), "--publisher-key", str(site / "publisher.pem"),
+                "--grant-issuer-key", str(site / "issuer.pem")]
+        for args, helper in ((["activate"], ["activate", *common]),
+                             (["import", "--media", "/stage"], ["import", *common, "--media", "/stage"]),
+                             (["install"], ["deploy", *common, *keys]), (["update"], ["deploy", *common, *keys])):
+            self.cli(*args)
+            self.assertEqual(self.calls[-1], ["protected-site", *helper])
+        for action in ("keygen", "personalise"):
+            self.assertIn(f"{action} is only for a connected site that makes its own recipient key",
+                          self.cli(action, expected=1))
+            self.assertNotIn("protected-site", [x[0] for x in self.calls])
+
+    def test_site_made_recipient_key(self):
+        self.config["recipient_public_key"] = "public.pem"
+        self.assertIn("recipient_public_key is for a connected cluster licence", self.cli("install", expected=1))
+        self.assertNotIn("protected-site", [x[0] for x in self.calls])
+        self.config.pop("cluster_licence")
+        self.config.pop("grant")
+        self.config["connected_policy"] = "policy.json"
+        self.values["platform"]["licence"] = {"connectedProtected": True}
+        public = ["--recipient-public-key", str(self.site / "public.pem")]
+        trust = ["--publisher-key", str(self.site / "publisher.pem"), "--grant-issuer-key", str(self.site / "issuer.pem")]
+        private = ["--recipient-private-key", str(self.site / "private.pem")]
+        self.cli("keygen")
+        self.assertEqual(self.calls[-1], ["protected-site", "keygen", *private, *public])
+        self.cli("activate")
+        self.assertEqual(self.calls[-1][-4:], ["--connected-policy", str(self.site / "policy.json"), *public])
+        self.cli("import", "--media", "/stage")
+        self.assertEqual(self.calls[-1][-4:], [*public, "--media", "/stage"])
+        self.cli("personalise")
+        self.assertEqual(self.calls[-1][:2], ["protected-site", "personalise"])
+        self.assertEqual(self.calls[-1][-6:], [*public, *trust])
+        self.assertNotIn("--recipient-private-key", self.calls[-1])
+        for action in ("install", "update"):
+            self.cli(action)
+            self.assertEqual(self.calls[-1][:2], ["protected-site", "deploy"])
+            self.assertEqual(self.calls[-1][-8:], [*public, *private, *trust])
+
     def test_offline_install_needs_its_grant_file(self):
         self.config.pop("grant")
         self.assertIn("site file requires grant", self.cli("install", expected=1))

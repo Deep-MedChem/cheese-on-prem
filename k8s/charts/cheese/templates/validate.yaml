@@ -15,6 +15,9 @@
 {{- fail "licensingAgent.image.source is gone: set licensingAgent.image.{registry,repository,tag} instead" -}}
 {{- end -}}
 {{- $_ := include "cheese.release" . -}}
+{{- if and .Values.licensingAgent.recipientPublicKey (not .Values.platform.licence.connectedProtected) }}
+{{- fail "licensingAgent.recipientPublicKey is only for connected protected licensing (platform.licence.connectedProtected)" }}
+{{- end }}
 {{- if .Values.platform.licence.connectedProtected }}
 {{- $la := .Values.licensingAgent }}
 {{- if or .Values.offline.enabled .Values.platform.licence.clusterBound .Values.platform.licence.existingSecret }}
@@ -31,6 +34,14 @@
 {{- $lic := include "cheese.licenseFileRelPath" $ }}
 {{- if or (ne (dir $grant) (include "cheese.licenseDir" $)) (eq $grant $lic) (eq $grant (trimPrefix "/" $la.statePath)) }}
 {{- fail (printf "licensingAgent.protectedGrantFile %q must be its own file in the folder of licensingAgent.licenseFile (%s): the API mounts only that folder" . (dir $lic)) }}
+{{- end }}
+{{- end }}
+{{- with $la.recipientPublicKey }}
+{{- if not $la.protectedGrantFile }}
+{{- fail "licensingAgent.recipientPublicKey is sent with the data grant request: it needs licensingAgent.protectedGrantFile" }}
+{{- end }}
+{{- if not (regexMatch "^-----BEGIN PUBLIC KEY-----\\n[A-Za-z0-9+/=\\n]+\\n-----END PUBLIC KEY-----\\n?$" .) }}
+{{- fail "licensingAgent.recipientPublicKey must be the PEM of the recipient PUBLIC key (BEGIN PUBLIC KEY); the private key stays in its file" }}
 {{- end }}
 {{- end }}
 {{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $la.image.digest) }}

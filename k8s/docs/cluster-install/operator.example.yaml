@@ -26,3 +26,6 @@ grant: ./private/grant.json
 # remove cluster_licence and grant and supply the approved policy instead.
 # The agent fetches the data grant; set grant only for one DeepMedChem issued by hand.
 # connected_policy: ./connected.json
+# A connected site makes its own recipient key: `cheese keygen` writes recipient_key and this
+# public half. Leave it out only if DeepMedChem prepared the packages for a key you sent.
+# recipient_public_key: ./recipient.pub.pem
