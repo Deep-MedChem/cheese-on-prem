@@ -1,5 +1,7 @@
 # CHEESE V2 — system requirements <kbd>📦 v2 offline</kbd> <kbd>☸️ k8s</kbd>
 
+**Installing a protected Kubernetes delivery?** Use the [protected cluster sizing table](../k8s/docs/cluster-install/README.md#prepare-the-site). Its API holds decrypted libraries in non-swapping memory. The reference measurements below cover the ordinary V2 bundle.
+
 What a host or cluster needs to run CHEESE V2, and how to size it for the
 libraries you install. The release notes of each release give its exact library
 sizes and measured memory; the figures below are the reference measurements.
