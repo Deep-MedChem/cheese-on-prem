@@ -84,6 +84,14 @@ the licence file. You do not request, download or store a grant file.
 | In the platform pod | `/licenses/agent/protected_grant.json` (the existing read-only mount of the licence folder) |
 
 The file must be in the folder of `licensingAgent.licenseFile`; the chart refuses any other place.
+
+When the site makes its own recipient key, the add-on's `activate` sets `licensingAgent.recipientPublicKey`
+to the public half (PEM) and the chart passes it to the agent as `DMCH_RECIPIENT_PUBLIC_KEY`. The agent
+sends it with its grant request. The licensing server registers the first key it receives for the licence
+and returns, with the grant, a package header for that key per protected library. The agent keeps them in
+`protected_headers/` beside the grant, one `<library>.header` each, and the add-on writes them into the
+delivered packages. The private key never leaves its file at the site. A request with a different key is
+refused (`recipient_mismatch` in the agent log): use the key first registered, or ask DeepMedChem to clear it.
 The request goes to the licensing origin the agent already uses. No NetworkPolicy changes, and the
 platform pod still has no egress outside the cluster. `protectedGrantFile: ""` turns the request off,
 for a site that installs a grant file from DeepMedChem by hand.

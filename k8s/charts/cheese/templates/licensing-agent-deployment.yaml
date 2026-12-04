@@ -119,6 +119,10 @@ spec:
             {{- /* The agent asks for the data grant after activating and keeps it beside the licence file. */}}
             - name: DMCH_PROTECTED_GRANT_FILE
               value: {{ printf "%s/%s" $mount (trimPrefix "/" $la.protectedGrantFile) | quote }}
+            {{- with $la.recipientPublicKey }}
+            - name: DMCH_RECIPIENT_PUBLIC_KEY
+              value: {{ . | quote }}
+            {{- end }}
             {{- end }}
           {{- if $la.healthPort }}
           ports:

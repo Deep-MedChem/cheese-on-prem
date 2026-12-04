@@ -299,6 +299,10 @@ licensingAgent:
   # Only with platform.licence.connectedProtected: the agent fetches the signed data grant and keeps it
   # here, in the folder of licenseFile; the API sees it at /licenses/agent/<file name>. "" → never asks.
   protectedGrantFile: licensing/protected_grant.json
+  # Only with the data grant: the site's X25519 recipient PUBLIC key, PEM. The agent registers it with
+  # its first grant request and keeps the package headers issued for it in protected_headers/ beside
+  # the grant. "" → the key was registered by DeepMedChem with packages made for it.
+  recipientPublicKey: ""
   healthPort: 8080                         # readiness only; 0 disables
   appVersion: ""
   usageCountersPath: ""
