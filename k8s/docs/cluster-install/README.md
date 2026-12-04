@@ -21,6 +21,8 @@ The connected agent activates the customer key at `https://licensing.deepmedchem
 
 ## Prepare the site
 
+Use the [2026.12.0 capacity sheet and database sizes](capacity-2026.12.0.md) to choose catalogues and size the data volume, staging disk and registry. It lists all 14 standard databases and the seven opt-in Legacy collections.
+
 1. Give DeepMedChem your chosen mode, Kubernetes version, namespace, registry Docker endpoint and repository key, approved database IDs, StorageClass or claim, ingress class, HTTPS hostname and access-control requirements. Name the people who will receive the private handoff and review a test search. Exchange credential values through the restricted 1Password handoff.
 2. Provide Linux/amd64 workers, a CNI enforcing NetworkPolicy, internal DNS, a TLS certificate trusted by your clients and storage reachable from the workers eligible to run CHEESE. Use the allocatable memory, disk and scratch requirements of your **specific catalogue roster**. Protected libraries use non-swapping memory at runtime. Allow room on the data volume for the active and rollback releases, plus staging space for an update.
    The protected 2026.12.0 rehearsal used eight synthon libraries and one enumerated in-stock catalogue. Use these figures for that selection:
@@ -65,7 +67,7 @@ The connected agent activates the customer key at `https://licensing.deepmedchem
 
    A worker with fewer than 16 vCPU has not been tested. Shape, ESP and substructure searches under load have not been measured; CPU demand depends on query type and concurrency.
 
-   For a different selection, get the release-specific media sizes from the delivery contact. Size **four locations** separately:
+   For a different selection, add up the files for your approved catalogues in the capacity sheet. Size **four locations** separately:
 
    - **Staging workstation and import worker.** Reserve disk for the files each holds. The workstation receives encrypted packages, stock data, model, SDK, image layouts and the kit. The import worker needs space for the staged media it reads. S3 or transferred media can supply the files. A customer-owned S3 bucket is optional.
    - **Data PVC.** Add the sizes of the selected stock data, model and encrypted packages. During an update, count the active files, changed incoming files and any distinct versions retained for rollback. Allow additional room for import and filesystem overhead.
