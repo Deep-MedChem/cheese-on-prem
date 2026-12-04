@@ -73,16 +73,68 @@ printf '%s  %s\n' "$EXPECTED_SHA256" "$ARCHIVE" | sha256sum -c - &&
 
 For Artifactory, request the **Docker registry endpoint** and repository key from the registry administrator. For example, image names under a path-based registry may begin with `registry.example.org/cheese/`. Use a registry of your own: the protected renderer refuses an AWS ECR address (`is not a site mirror`). Authenticate to the registry host using the site's push credential on the staging host. Use a separate read-only robot credential for the Kubernetes image-pull Secret. Install the site's CA on the staging host and every eligible worker. Use the delivered image inventory and mirroring commands, then verify every mirrored reference with `crane digest` against the handoff. Include the protected API and paired UI and, for connected licensing, the agent. Mirror the ordinary backend and UI pair named in the kit's `release.yaml` as well: the stock import Job runs the ordinary backend image. A successful push of the base images alone covers only part of the delivery.
 
-Prepare the dedicated namespace, default-deny egress policy, storage, image-pull Secret and site ingress using the names in your handoff. The import job may need a narrowly scoped mount on the media worker. The search API must remain schedulable on another eligible worker. Follow **only the licence guide selected above** to activate and deploy.
+Prepare the dedicated namespace, default-deny egress policy, storage, image-pull Secret and site ingress using the names in your handoff. The installer requires the image-pull Secret `cheese-registry` of type `kubernetes.io/dockerconfigjson` in the namespace, even when your registry allows anonymous pulls. Without it, `activate` and `install` stop with `no registry credential Secret cheese-registry`. Create it from a private Docker config file holding the read-only robot credential, or with an empty credential list for an anonymous registry:
+
+```bash
+# Read-only robot credential, from a private Docker config file
+kubectl --context "$CONTEXT" -n <namespace> create secret generic cheese-registry \
+  --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=<private config.json>
+# Anonymous registry
+kubectl --context "$CONTEXT" -n <namespace> create secret generic cheese-registry \
+  --type=kubernetes.io/dockerconfigjson --from-literal=.dockerconfigjson='{"auths":{}}'
+```
+
+The import job may need a narrowly scoped mount on the media worker. The search API must remain schedulable on another eligible worker. Follow **only the licence guide selected above** to activate and deploy.
 
 ## Import the stock catalogues and model
 
-Use this step when your selected licence guide calls for the ordinary-data import. The site handoff identifies the kit directory, local chart, import-only site values, extracted stock/model media and trusted root checksum digest. Set `import_values` in the operator file to your import-only Helm values. Run the following on a workstation with the data PVC mounted and the approved site kubeconfig. Run one import at a time. If your site uses a media worker instead, use the Kubernetes import Job recipe delivered for the same claim, namespace and context.
+Use this step when your selected licence guide calls for the ordinary-data import. The site handoff identifies the kit directory, local chart, import-only site values, extracted stock/model media and trusted root checksum digest. Set `import_values` in the operator file to your import-only Helm values. Run one import at a time.
+
+The import always renders the chart in offline mode, also for a connected site. The import-only values therefore need the cluster licence setting and the same Kubernetes API egress as your site values, or the import does not render. For example, `site-stock-import.yaml`:
+
+```yaml
+data:
+  existingClaim: cheese-data
+onprem:
+  registry: registry.example.org/cheese
+platform:
+  licence:
+    clusterBound: true            # also for a connected site: the import renders in offline mode
+  libraries:                      # the stock catalogues selected for your site
+    mcule-aa-in-stock: { enabled: true }
+networkPolicy:
+  apiServer:
+    egressTo:                     # copy from your site values
+      - ipBlock: { cidr: 10.96.0.1/32 }
+      - ipBlock: { cidr: 192.0.2.10/32 }
+    egressPorts: [443, 6443]
+offline:
+  importNode: <media worker>      # only for the import Job below
+```
+
+**On a workstation** with the data PVC mounted and the approved site kubeconfig:
 
 ```bash
 ./cheese import-stock --site "$SITE" --media "$STOCK_MEDIA" \
   --data "$MOUNTED_DATA_PVC" --digest "$CORE_CHECKSUM_DIGEST"
 ```
+
+**With a Kubernetes Job**, when you cannot mount the data PVC on a workstation (common on managed clusters). Extract the stock/model media into a folder on one worker, here `/srv/cheese-core`, and name that worker as `offline.importNode` in the import-only values. The Job mounts that folder with `hostPath`: have the cluster administrator approve it for that node and path. Run from the verified kit directory, with `NS` set to your namespace:
+
+```bash
+CHART=(cheese-protected-eval "cheese-$(cat VERSION).tgz" -n "$NS" -f values-offline.yaml -f "$IMPORT_VALUES")
+KUBE_VERSION=$(kubectl --context "$CONTEXT" version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')
+helm template "${CHART[@]}" --kube-version "$KUBE_VERSION" > rendered.yaml
+kubectl --context "$CONTEXT" -n "$NS" create configmap cheese-import --from-file=import-offline-data \
+  --from-file=rendered.yaml --dry-run=client -o yaml | kubectl --context "$CONTEXT" -n "$NS" apply -f -
+JOB=$(helm template "${CHART[@]}" --kube-version "$KUBE_VERSION" --set offline.importMedia=/srv/cheese-core \
+  --set offline.trustedDigest="$CORE_CHECKSUM_DIGEST" --show-only templates/offline-import.yaml \
+  | kubectl --context "$CONTEXT" -n "$NS" create -f - -o name)
+until kubectl --context "$CONTEXT" -n "$NS" logs -f "$JOB"; do sleep 5; done
+kubectl --context "$CONTEXT" -n "$NS" wait --for=condition=complete "$JOB" --timeout=1m
+```
+
+The Job runs as UID 10001. Storage that ignores `fsGroup` (hostPath, local-path, most NFS) needs its root owned by 10001 first. If the Job never starts, check `kubectl -n "$NS" get events`.
 
 Check that each selected stock release and the model reports `ok` or `present`. Continue in the chosen licence guide for encrypted package import and deployment.
 
@@ -97,6 +149,8 @@ From the verified kit, run the following against the site file. `status` shows t
 ./cheese verify --site "$SITE"
 ```
 
+Allow for warm-up after `install`, `update` or an API restart. The API loads the protected libraries one after another and reports ready only when all are loaded. With eight protected libraries this took about 33 minutes on a test cluster. Until then `status`, `verify` and `diagnostics` report the API as not ready. Follow progress with `kubectl -n <namespace> logs deploy/cheese-platform -f`.
+
 Open that same URL from a scientist's workstation, select one of the installed databases and run a known query. Check the returned structure and database, then repeat against the same origin from the supplied Python SDK or the V2 API. Keep the release, catalogue IDs and result of the check in your installation record.
 
 For an update, stage the newly approved media, verify its digests and keep the current profile, image references, still-valid grant and site values. From the newly verified kit run `./cheese update --site "$SITE"` with the operator file for the new release. For new protected packages, run `./cheese import` first as in the selected mode guide. Verify the served database/release pairs after an application update, database change or rollback. The protected add-on's release instructions describe how to restore the previous files and Kubernetes release together. Reserve a maintenance window for data reload.
@@ -106,3 +160,5 @@ For support, run the following from the kit using the installed Helm release nam
 ```bash
 ./cheese diagnostics --site "$SITE" --since 24h --output cheese-support.json
 ```
+
+`diagnostics` never overwrites a report. If the file exists, choose a new name or remove the old report.
