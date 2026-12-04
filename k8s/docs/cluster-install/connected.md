@@ -132,6 +132,20 @@ kubectl --context "$CONTEXT" -n <namespace> exec deploy/dmch-licensing-agent -c 
 
 Routine lease renewal reuses the activation and the API reads the renewed lease in place. The data grant has its own expiry. In its last 14 days the agent fetches a replacement at a daily renewal. The grant ends with your licence, so a trial licence of two weeks or less is in that window from its first day. The running API does not read the agent's file: it uses the copy that `install` verified and stored in the cluster. Once the agent log shows a new `protected data grant written`, run `./cheese update --site "$SITE"` in a maintenance window before the old grant expires; the API restarts with the new copy. If you do not, the stored copy goes stale and the API stops when it expires. When the agent has to activate again, it fetches a grant for the new activation at once; the stored copy is bound to the old one, so run `./cheese update --site "$SITE"` then too. A renewed grant names the same headers, so the packages stay as they are. If `update` ever says the packages do not carry the headers of the agent's grant, run `./cheese personalise --site "$SITE"` and then `update`. After importing new protected packages for an update, run `personalise` before `update` as well. A rebuilt cluster is a new installation: start again at step 3.
 
+## Check for and apply an update
+
+1. **Check.** From the kit you installed, on a workstation that can reach `licensing.deepmedchem.com`, run:
+
+   ```bash
+   ./check-updates --key-file /private/activation.key
+   ```
+
+   It only reports: it downloads nothing and changes nothing. It sends your licence key, the kit's version and the library releases in `release.yaml`. If you installed fewer libraries than the release lists, add `--library ID=RELEASE` once for each entry under `libraries` in your `operator.yaml`. Exit status 0 means up to date, 10 means an update is available, 1 is an error. On 10, ask DeepMedChem for the matching kit and add-on. A corrected kit with the same version number is not reported by this check: DeepMedChem tells you directly and sends its checksum.
+2. **Stage.** Download and verify the new delivery as in step 1 of the install. Push the changed images to your registry by digest. Keep the previous kit, site files and data for recovery. From the new kit, set `SITE` to the absolute path of the updated `operator.yaml`. If protected libraries changed, run `./cheese import --site "$SITE" --media "$PACKAGE_DIR_ON_MEDIA_NODE"` and then `./cheese personalise --site "$SITE"`. For a changed stock catalogue or model, repeat the stock import of step 7.
+3. **Apply and verify.** In a maintenance window run `./cheese update --site "$SITE"`, then `./cheese verify --site "$SITE"`. `verify` checks the expected releases and runs a search against each library at your site URL. Allow about 35 minutes if the API restarts.
+
+An update that changes the licensing agent image follows a separate procedure. Ask DeepMedChem before applying one.
+
 ## Packages prepared for a key you sent
 
 Use this path only when your handoff says the packages were built for a recipient public key you sent to DeepMedChem ([Prepare the site](README.md#prepare-the-site), step 4). Leave `recipient_public_key` out of the operator file and set `recipient_key` to the private key you already hold. Skip steps 5 and 8: run `activate`, the two imports, `install` and `verify`. `activate` then ends with `The agent holds its signed lease and the data grant`.
