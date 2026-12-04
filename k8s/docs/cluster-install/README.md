@@ -23,16 +23,26 @@ The connected agent activates the customer key at `https://licensing.deepmedchem
 
 1. Give DeepMedChem your chosen mode, Kubernetes version, namespace, registry Docker endpoint and repository key, approved database IDs, StorageClass or claim, ingress class, HTTPS hostname and access-control requirements. Name the people who will receive the private handoff and review a test search. Exchange credential values through the restricted 1Password handoff.
 2. Provide Linux/amd64 workers, a CNI enforcing NetworkPolicy, internal DNS, a TLS certificate trusted by your clients and storage reachable from the workers eligible to run CHEESE. Use the allocatable memory, disk and scratch requirements of your **specific catalogue roster**. Protected libraries use non-swapping memory at runtime. Allow room on the data volume for the active and rollback releases, plus staging space for an update.
-   For the 2026.12.0 roster of one stock catalogue and eight protected libraries, plan for:
+   The protected 2026.12.0 rehearsal used eight synthon libraries and one enumerated in-stock catalogue. Use these figures for that selection:
 
-   | Resource | Size |
+   | Resource | Rehearsal configuration or observation |
    | --- | --- |
-   | Worker memory | 128 GiB on the worker that runs the search API. The API requests 99 GiB and uses no swap. |
-   | Data volume | 100 GiB. The encrypted packages take about 42 GB, the stock catalogue and model under 1 GB. The rest is room for a rollback release and update staging. |
-   | Media staging | About 42 GB on the staging host, and again on the media worker during import. |
-   | Warm-up | 33 to 38 minutes after every API start before searches are served. |
+   | Search worker | 16 vCPU and 128 GiB RAM. One API process serves the selected libraries. CPU demand depends on query type and concurrency. |
+   | API pod | The protected profile requires at least 99 GiB for this roster. Check the rendered request and limit against the worker's **allocatable** memory, with room for other pods. Protected scratch in memory counts toward the pod limit. |
+   | Data volume | 100 GiB for this selection. The eight encrypted packages occupy about 42 GB (39.5 GiB). The selected stock catalogue and model add less than 1 GB. |
+   | First search after an API restart | Allow about 33–38 minutes for the eight protected libraries to load. |
 
-   One worker is enough to run CHEESE. A second eligible worker in the zone of the data volume lets the API move during maintenance. A smaller roster needs less; ask your delivery contact for its figures.
+   For a different selection, get the release-specific media sizes from the delivery contact. Size **four locations** separately:
+
+   - **Staging workstation and import worker.** Reserve disk for the files each holds. The workstation receives encrypted packages, stock data, model, SDK, image layouts and the kit. The import worker needs space for the staged media it reads. S3 or transferred media can supply the files. A customer-owned S3 bucket is optional.
+   - **Data PVC.** Add the sizes of the selected stock data, model and encrypted packages. During an update, count the active files, changed incoming files and any distinct versions retained for rollback. Allow additional room for import and filesystem overhead.
+   - **Registry and node image storage.** Give the internal registry space for the mirrored images and retained versions. Allow separate node disk for pulled and unpacked image layers.
+   - **Licensing state.** Connected mode also needs a [separate writable ReadWriteMany claim](connected.md#readwritemany-state-claim). Offline mode uses the signed cluster file and grant.
+
+   **Enumerated catalogues above 10 million records.** Plan for the bulk data to live in S3 or on low-cost persistent disk. Size worker RAM for the search engine, active indexes and cache; measure CPU, storage throughput and latency for the intended queries. The largest enumerated catalogue in the 2026.12.0 delivery has 7.55 million records. This protected kit imports the released catalogues to the data PVC and searches the mounted files. Direct search against an S3 bucket for larger catalogues requires separate qualification.
+
+   One eligible worker can serve the installation. For worker maintenance, provide another worker with sufficient allocatable memory, access to the data volume in its zone and access to the same image registry. Qualify larger catalogue selections by measuring cold-start and peak memory under representative concurrent searches.
+
 3. On the site workstation, have Bash, kubectl, Helm 3, crane, OpenSSL 3, sha256sum and Python 3.9+ with PyYAML. Use a Linux workstation: the protected installer does not support Helm 4 or LibreSSL. For disconnected Python SDK use, take the wheelhouse from `sdk/wheelhouse` on the stock media (its files are in the same `SHA256SUMS`) and a matching Python interpreter. Select the intended context and verify the site identity. The installer needs namespace deployment permissions and the scoped grant for reading the identity of the `kube-system` namespace. Your platform administrator can provision the required permissions.
    The *installer account* also reads the `kubernetes` Service and lists its EndpointSlices in `default`. Check with the same account that will install the release. Each command below should print `yes`.
 
@@ -122,6 +132,8 @@ kubectl --context "$CONTEXT" -n <namespace> create secret generic cheese-registr
 The import job may need a narrowly scoped mount on the media worker. The search API must remain schedulable on another eligible worker. Follow **only the licence guide selected above** to activate and deploy.
 
 ## Download the delivery
+
+If your delivery item contains a read-only AWS key and a release folder, follow the download command in the item on the approved staging workstation. Verify the supplied checksums there. Keep the delivery credentials on the staging workstation. For a disconnected cluster, transfer the verified files through your site's approved channel.
 
 Use this section when your 1Password item carries the two files `downloads.txt` and `SHA256SUMS`. You need no DeepMedChem or AWS account. Each line of `downloads.txt` is a file path, a space and an HTTPS link. **The links are secrets**: anyone who has one can download that file. Keep `downloads.txt` in a private directory and out of tickets, chat and assistant prompts. The links expire 7 days after they were made.
 
