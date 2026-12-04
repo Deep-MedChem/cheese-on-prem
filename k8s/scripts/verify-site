@@ -2,6 +2,7 @@
 """Check the CHEESE catalogue and run a small search on each expected library."""
 import argparse
 import json
+import socket
 from urllib import error, parse, request
 
 
@@ -37,6 +38,13 @@ def main():
             return json.load(response)
 
     try:
+        # An unreachable origin fails here, not after the long timeout a search is allowed.
+        port = origin.port or (443 if origin.scheme == "https" else 80)
+        try:
+            socket.create_connection((origin.hostname, port), timeout=10).close()
+        except OSError as exc:
+            raise ValueError(f"cannot connect to {origin.hostname} port {port} ({exc}). "
+                             "Run this from a network that reaches the site address.") from None
         catalog = call("/api/v2/catalog")
         actual = {lib["database_id"]: lib["release_id"] for lib in catalog["libraries"]}
         if actual != expected or len(catalog["libraries"]) != len(expected):

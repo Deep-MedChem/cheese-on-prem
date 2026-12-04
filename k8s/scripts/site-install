@@ -198,7 +198,8 @@ class Site:
         lines += [f"      - ipBlock: {{cidr: {a}/{128 if ':' in a else 32}}}" for a in dict.fromkeys(addresses)]
         if not ports <= {443, 6443}:
             lines.append(f"    egressPorts: [{', '.join(map(str, sorted(ports)))}]")
-        return "The API checks the cluster ID through the Kubernetes API. Allow it in site.yaml:\n" + "\n".join(lines)
+        return ("The API checks the cluster ID through the Kubernetes API. Allow it in site.yaml:\n" + "\n".join(lines)
+                + "\nOn a managed control plane (EKS, AKS, GKE) these addresses change: list the control-plane subnet instead.")
 
     def identity(self):
         self.preflight(["--set", PLACEHOLDER_EGRESS])

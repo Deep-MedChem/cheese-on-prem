@@ -44,10 +44,18 @@
 {{- end }}
 {{- /* One address per entry: /32 only on IPv4 and /128 only on IPv6 (an IPv6 /32 is 2^96 addresses). */}}
 {{- $single := `^(([0-9]{1,3}\.){3}[0-9]{1,3}/32|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*/128)$` }}
-{{- range concat .Values.networkPolicy.apiServer.egressTo .Values.networkPolicy.licensingAgent.egressTo }}
+{{- /* The Kubernetes API may also be a control-plane subnet, where a managed control plane changes its addresses: /16 or narrower on IPv4, /64 or narrower on IPv6. */}}
+{{- $subnet := `^(([0-9]{1,3}\.){3}[0-9]{1,3}/(1[6-9]|2[0-9]|3[0-2])|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*/(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-8]))$` }}
+{{- range .Values.networkPolicy.apiServer.egressTo }}
+{{- $ip := .ipBlock | default dict }}
+{{- if or (ne (len .) 1) (ne (len $ip) 1) (not (regexMatch $subnet ($ip.cidr | default ""))) }}
+{{- fail "connected protected egress to the Kubernetes API must name its addresses or its control-plane subnet (/16 or narrower, /64 on IPv6) as ipBlocks" }}
+{{- end }}
+{{- end }}
+{{- range .Values.networkPolicy.licensingAgent.egressTo }}
 {{- $ip := .ipBlock | default dict }}
 {{- if or (ne (len .) 1) (ne (len $ip) 1) (not (regexMatch $single ($ip.cidr | default ""))) }}
-{{- fail "connected protected egress must name individual Kubernetes API and licensing IP addresses" }}
+{{- fail "connected protected egress must name individual licensing IP addresses" }}
 {{- end }}
 {{- end }}
 {{- if not .Values.networkPolicy.apiServer.egressPorts }}
