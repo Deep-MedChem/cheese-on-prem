@@ -102,3 +102,14 @@ else:
         self.assertEqual(result["containers"], [{"component": "platform", "ready": False, "restarts": 0,
                                                  "image_digest": IMAGE, "state": "waiting", "reason": None,
                                                  "previous_reason": "OOMKilled"}])
+
+    def test_existing_report_is_kept_with_a_clear_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "report.json"
+            output.write_text("earlier report\n")
+            result = subprocess.run([sys.executable, SCRIPT, "--output", output],
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("already exists; choose a new name or remove the old report", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(output.read_text(), "earlier report\n")

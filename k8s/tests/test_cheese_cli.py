@@ -152,3 +152,8 @@ if name == "verify-site":
         self.cli("diagnostics", "--output", "report.json")
         self.assertIn("cheese-protected-eval", self.calls[-1])
         self.assertEqual(self.calls[-1][-2:], ["--output", "report.json"])
+        (self.root / "report.json").write_text("{}")
+        output = self.cli("diagnostics", "--output", "report.json", expected=1)
+        self.assertIn("report.json already exists; choose a new name or remove the old report", output)
+        self.assertNotIn("Traceback", output)
+        self.assertNotIn("support-bundle", [x[0] for x in self.calls])

@@ -129,9 +129,16 @@ def main():
         parser.error("--since must be a positive duration such as 30m or 24h")
     if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", args.release):
         parser.error("invalid Helm release name")
+    exists = f"{args.output} already exists; choose a new name or remove the old report"
+    if os.path.lexists(args.output):
+        raise SystemExit(exists)
     os.umask(0o077)
     result = report(args)
-    with args.output.open("x") as f:
+    try:
+        f = args.output.open("x")
+    except FileExistsError:
+        raise SystemExit(exists) from None
+    with f:
         json.dump(result, f, indent=2)
         f.write("\n")
     print(f"Review {args.output} locally before sharing it.")

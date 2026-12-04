@@ -201,6 +201,8 @@ def main():
     elif args.command == "verify":
         site.verify()
     elif args.command == "diagnostics":
+        if os.path.lexists(args.output):
+            raise ValueError(f"{args.output} already exists; choose a new name or remove the old report")
         subprocess.run([KIT / "support-bundle", *site.target, "--release", RELEASE,
                         "--since", args.since, "--output", args.output], check=True)
     else:
