@@ -241,7 +241,7 @@ offline:
 
 A delivery can carry up to six in-stock catalogues: `chemspace-screening`, `enamine-aa`, `mcule-aa-in-stock`, `mcule-in-stock`, `mcule-unnatural-aa-in-stock` and `molport-in-stock`. Enable each one that is named under `Libraries` in your item, here and in your site values, and list each with its release under `libraries` in the operator file. The delivered `site/` files already do this.
 
-Set the trusted digest from the item's `Stock media checksum list sha256` field, with the `sha256:` prefix. It is the SHA-256 of the stock media's own root checksum list, `stock/SHA256SUMS`. Do not use `Download checksum list sha256`: that is the hash of the `SHA256SUMS` file saved from the item, a different file. To check before importing, run `sha256sum "$STOCK_MEDIA/SHA256SUMS"` and compare the result with the item.
+Set the trusted digest from the item's `Stock media checksum list sha256` field, with the `sha256:` prefix. It is the SHA-256 of the stock media's own root checksum list, `stock/SHA256SUMS`. That list is the signed list of the whole release archive, so it names thousands of files your delivery does not contain. Do not run `sha256sum -c` on it yourself: it reports every absent file as `FAILED open or read`. The import checks the files it copies against it, and the delivery's own checksum list has already covered every file you downloaded. Do not use `Download checksum list sha256`: that is the hash of the `SHA256SUMS` file saved from the item, a different file. To check before importing, run `sha256sum "$STOCK_MEDIA/SHA256SUMS"` and compare the result with the item.
 
 ```bash
 STOCK_MEDIA=$DELIVERY/stock
