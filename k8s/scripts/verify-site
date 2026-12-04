@@ -2,7 +2,6 @@
 """Check the CHEESE catalogue and run a small search on each expected library."""
 import argparse
 import json
-import socket
 from urllib import error, parse, request
 
 
@@ -31,21 +30,22 @@ def main():
         expected[db] = rev
     client = request.build_opener(SiteRedirect())
 
-    def call(path, body=None):
+    def call(path, body=None, timeout=180):
         data = json.dumps(body).encode() if body is not None else None
         req = request.Request(base + path, data=data, headers={"Content-Type": "application/json"})
-        with client.open(req, timeout=180) as response:
+        with client.open(req, timeout=timeout) as response:
             return json.load(response)
 
     try:
-        # An unreachable origin fails here, not after the long timeout a search is allowed.
-        port = origin.port or (443 if origin.scheme == "https" else 80)
+        # The catalogue answers at once: an unreachable origin fails here, not after the long
+        # timeout a search is allowed. Through the same route as the searches, proxy included.
         try:
-            socket.create_connection((origin.hostname, port), timeout=10).close()
+            catalog = call("/api/v2/catalog", timeout=15)
+        except error.HTTPError:
+            raise
         except OSError as exc:
-            raise ValueError(f"cannot connect to {origin.hostname} port {port} ({exc}). "
+            raise ValueError(f"cannot reach {base} ({exc}). "
                              "Run this from a network that reaches the site address.") from None
-        catalog = call("/api/v2/catalog")
         actual = {lib["database_id"]: lib["release_id"] for lib in catalog["libraries"]}
         if actual != expected or len(catalog["libraries"]) != len(expected):
             raise ValueError(f"catalogue mismatch: expected {expected}, found {actual}")
