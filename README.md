@@ -1,9 +1,11 @@
-# CHEESE platform — on-premises
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/cheesesearch-logo-dark.svg">
+    <img src="assets/cheesesearch-logo.svg" alt="CheeseSearch" width="480">
+  </picture>
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/cheesesearch-logo-dark.svg">
-  <img src="assets/cheesesearch-logo.svg" alt="CheeseSearch" width="480">
-</picture>
+<h1 align="center">CHEESE platform — on-premises</h1>
 
 CHEESE (**CH**emical **E**mbeddings **S**earch **E**ngine) run entirely inside
 your own infrastructure. Ultra-large chemical space search over billions of
