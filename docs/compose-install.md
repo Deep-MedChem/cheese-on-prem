@@ -2,7 +2,10 @@
 
 <kbd>🖥️ single host</kbd> <kbd>🐳 docker compose</kbd> <kbd>⭐ recommended</kbd>
 
-![cheese.png](../assets/cheese.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/cheesesearch-logo-dark.svg">
+  <img src="../assets/cheesesearch-logo.svg" alt="CheeseSearch" width="480">
+</picture>
 
 The full CHEESE platform on one machine, managed by `docker compose` and driven
 by the `cheese` command-line tool. This is the standard install — if you are not
