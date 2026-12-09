@@ -27,6 +27,7 @@ OTHER_CLASSIC = [
 NOT_CLASSIC = [
     f"{ECR}/on-prem/cheese/dmc-platform-backend:2026.12.0",  # CHEESE V2
     f"{ECR}/on-prem/cheese/cheese-search-ui:v2-dev",         # CHEESE V2 UI
+    f"{ECR}/on-prem/cheese/cheese-search-ui:2026.12.0-r2",   # CHEESE V2 UI, release tag
     f"{ECR}/on-prem/cheese/cheese-database-tools:develop",   # same prefix, different repository
     "nginx:alpine",
 ]
@@ -91,6 +92,20 @@ class UninstallTest(unittest.TestCase):
         state, _ = self.run_uninstall([pinned] + OTHER_CLASSIC, [{"id": "own1", "image": pinned, "project": "cheese"}])
         self.assertEqual(state["images"], OTHER_CLASSIC)
         self.assertEqual(state["containers"], [])
+
+    def test_a_version_tagged_container_goes_and_a_v2_ui_on_the_same_host_stays(self):
+        versioned = f"{ECR}/on-prem/cheese/cheese-database:2026.12.1"
+        v2_ui = [ref for ref in NOT_CLASSIC if "cheese-search-ui" in ref]
+        containers = [
+            {"id": "own1", "image": versioned, "project": "cheese"},
+            {"id": "v2ui", "image": v2_ui[0], "project": "cheese-v2-1a2b3c4d"},
+        ]
+        state, result = self.run_uninstall([versioned] + NOT_CLASSIC, containers)
+        self.assertEqual([c["id"] for c in state["containers"]], ["v2ui"])
+        self.assertEqual(state["images"], NOT_CLASSIC)
+        self.assertIn(f"Removing image: {versioned}", result.stdout)
+        self.assertNotIn("Left in place", result.stdout)
+        self.assertIn("CHEESE has been uninstalled.", result.stdout)
 
     def test_answering_no_keeps_every_image(self):
         state, _ = self.run_uninstall(OWN + OTHER_CLASSIC, [], answers="n\nn\nn\n")
