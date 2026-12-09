@@ -41,13 +41,12 @@ image_tag() {
 # image_repo IMAGE → the ECR repository that image is published to. Images live
 # at on-prem/cheese/<image>: one repository per product image, no customer
 # segment — the images are customer-agnostic and a tailored build is a tag, not
-# a repository. cheese-database and cheese-orchestrator have moved; the rest are
-# still published to the older on-prem/<image>/<customer> path and follow as
-# each one's on-prem build is repointed.
+# a repository.
 image_repo() {
-  case "$1" in
-    cheese-database|cheese-orchestrator) echo "${REGISTRY}/on-prem/cheese/$1" ;;
-    *) echo "${REPO_NAME}/$1/${CHEESE_CUSTOMER}" ;;
+  # The accounts UI stays at the older per-customer path (see _compose-env).
+  case "$1:${CHEESE_UI_IMAGE_TAG:-}" in
+    cheese-search-ui:*-auth) echo "${REPO_NAME}/cheese-search-ui/${CHEESE_CUSTOMER:-cheese-customer}" ;;
+    *) echo "${REPO_NAME}/cheese/$1" ;;
   esac
 }
 

@@ -4,7 +4,7 @@
 Installed on PATH as `docker`. Images and containers live in $FAKE_DOCKER_STATE
 (JSON): {"images": [ref, ...], "containers": [{"id", "image", "project"}]}.
 `docker compose ... config --images` prints the classic stack's images for the
-CHEESE_REGISTRY / CHEESE_IMAGE_TAG / CHEESE_CUSTOMER in the environment.
+CHEESE_REGISTRY / CHEESE_IMAGE_TAG in the environment.
 FAKE_DOCKER_COMPOSE_FAILS makes that command fail; FAKE_DOCKER_RMI_FAILS names
 one reference `docker rmi` refuses; FAKE_DOCKER_DAEMON_DOWN fails every command
 that needs the daemon (`docker compose config` does not); FAKE_DOCKER_RM_FAILS
@@ -30,11 +30,11 @@ def main(args):
         if os.environ.get("FAKE_DOCKER_COMPOSE_FAILS"):
             print("invalid compose file", file=sys.stderr)
             return 1
-        reg, tag, cust = (os.environ[k] for k in ("CHEESE_REGISTRY", "CHEESE_IMAGE_TAG", "CHEESE_CUSTOMER"))
+        reg, tag = (os.environ[k] for k in ("CHEESE_REGISTRY", "CHEESE_IMAGE_TAG"))
         print(f"{reg}/on-prem/cheese/cheese-database:{tag}")
         print(f"{reg}/on-prem/cheese/cheese-orchestrator:{tag}")
-        print(f"{reg}/on-prem/cheese-search-ui/{cust}:{tag}")
-        print(f"{reg}/on-prem/ketcher/{cust}:latest")
+        print(f"{reg}/on-prem/cheese/cheese-search-ui:{tag}")
+        print(f"{reg}/on-prem/cheese/ketcher:latest")
         print("nginx:alpine")
         return 0
     if os.environ.get("FAKE_DOCKER_DOWN_AFTER"):
