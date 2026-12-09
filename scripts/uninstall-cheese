@@ -57,6 +57,9 @@ fi
 compose_refs() {
     (
         export CHEESE_IMAGE_TAG UID
+        case "${CHEESE_UI_IMAGE_TAG:-}" in
+            *-auth) export CHEESE_UI_REPOSITORY="on-prem/cheese-search-ui/${CHEESE_CUSTOMER:-cheese-customer}" ;;
+        esac
         for registry in $REGISTRIES; do
             CHEESE_REGISTRY="$registry" docker compose -p "$PROJECT" -f "$COMPOSE_FILE" \
                 config --images 2>/dev/null || exit 1
@@ -77,7 +80,10 @@ package_refs() {
                 cheese-database|cheese-orchestrator|cheese-alignment-service) tag="$CHEESE_IMAGE_TAG" ;;
                 *) tag="latest" ;;
             esac
-            echo "$registry/on-prem/cheese/$image:$tag"
+            case "$image:$tag" in
+                cheese-search-ui:*-auth) echo "$registry/on-prem/cheese-search-ui/${CHEESE_CUSTOMER:-cheese-customer}:$tag" ;;
+                *) echo "$registry/on-prem/cheese/$image:$tag" ;;
+            esac
         done
     done
 }

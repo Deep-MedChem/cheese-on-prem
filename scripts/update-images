@@ -43,7 +43,11 @@ image_tag() {
 # segment — the images are customer-agnostic and a tailored build is a tag, not
 # a repository.
 image_repo() {
-  echo "${REPO_NAME}/cheese/$1"
+  # The accounts UI stays at the older per-customer path (see _compose-env).
+  case "$1:${CHEESE_UI_IMAGE_TAG:-}" in
+    cheese-search-ui:*-auth) echo "${REPO_NAME}/cheese-search-ui/${CHEESE_CUSTOMER:-cheese-customer}" ;;
+    *) echo "${REPO_NAME}/cheese/$1" ;;
+  esac
 }
 
 # ── Registry login (ECR) ─────────────────────────────────────────────────────

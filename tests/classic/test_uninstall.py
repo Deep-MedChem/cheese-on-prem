@@ -107,6 +107,12 @@ class UninstallTest(unittest.TestCase):
         self.assertNotIn("Left in place", result.stdout)
         self.assertIn("CHEESE has been uninstalled.", result.stdout)
 
+    def test_an_accounts_install_loses_its_auth_ui_from_the_older_path(self):
+        auth_ui = f"{ECR}/on-prem/cheese-search-ui/acme:develop-auth"
+        state, result = self.run_uninstall([auth_ui] + NOT_CLASSIC, [], CHEESE_UI_IMAGE_TAG="develop-auth")
+        self.assertEqual(state["images"], NOT_CLASSIC)
+        self.assertIn(f"Removing image: {auth_ui}", result.stdout)
+
     def test_answering_no_keeps_every_image(self):
         state, _ = self.run_uninstall(OWN + OTHER_CLASSIC, [], answers="n\nn\nn\n")
         self.assertEqual(state["images"], OWN + OTHER_CLASSIC)

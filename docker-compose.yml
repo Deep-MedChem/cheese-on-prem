@@ -172,7 +172,7 @@ services:
   # variant independently of the other images, defaulting to the plain channel tag;
   # `cheese setup-supabase` sets it to <channel>-auth so accounts work.
   ui:
-    image: ${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/on-prem/cheese/cheese-search-ui:${CHEESE_UI_IMAGE_TAG:-${CHEESE_IMAGE_TAG:-latest}}
+    image: ${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/${CHEESE_UI_REPOSITORY:-on-prem/cheese/cheese-search-ui}:${CHEESE_UI_IMAGE_TAG:-${CHEESE_IMAGE_TAG:-latest}}
     container_name: cheese-ui
     <<: *hardening
     environment:
@@ -180,12 +180,10 @@ services:
       VITE_CHEESE_API: ${VITE_CHEESE_API:-http://${IP:-localhost}:${API_HOST_PORT:-8001}/docs}
       ELECTROSTATICS_API: http://cheese-inference:${INFERENCE_INTERNAL_PORT:-8000}
       ALIGNMENT_API: http://cheese-alignment-app:${ALIGNMENT_INTERNAL_PORT:-8001}
-      # Browser-reachable URL of the self-hosted Ketcher iframe (see the ketcher
-      # service below). The molecule editor iframe is loaded directly by the END
-      # USER's browser, so — like VITE_CHEESE_API — it must use ${IP}:port, not an
-      # in-network alias. server.ts serves this to the frontend via
-      # /api/runtime-config so the editor points at the on-prem Ketcher image
-      # instead of the public ketcher.deepmedchem.com.
+      # Browser-reachable URL of the self-hosted Ketcher (see the ketcher service
+      # below). NOTE: the Compose UI does not read it yet: its editor loads from
+      # the public ketcher.deepmedchem.com, so drawing needs internet access. The
+      # V2 on-prem image (`cheese v2`) serves its own editor at /ketcher/.
       KETCHER_ORIGIN: ${KETCHER_ORIGIN:-http://${IP:-localhost}:${KETCHER_HOST_PORT:-8007}}
       CHEESE_UI_USER_SECRET: ${CHEESE_UI_USER_SECRET:-local-dev}
       SUPABASE_URL: ${SUPABASE_URL:-}
