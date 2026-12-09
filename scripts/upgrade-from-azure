@@ -1,0 +1,60 @@
+#!/bin/bash
+# One-time upgrade of a CHEESE Classic install from before the July 2026 move
+# off the Azure registry (CHEESE_PASSWORD) to the current release (an AWS access
+# key). Run it from the updated checkout, as the user CHEESE runs as:
+#
+#   cd ~/cheese/cheese-on-prem && git pull --ff-only && bash scripts/upgrade-from-azure
+#
+# It asks for the AWS access key once, then installs the current scripts, fixes
+# the image list in cheese-env-file.conf (CHEESE_CUSTOMER is kept), downloads the
+# images, checks the licence and only then replaces the old containers. The old
+# images stay on disk and the previous config is saved next to the new one.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+CONF="$HOME/.config/cheese/cheese-env-file.conf"
+PACKAGE="cheese-search-ui,cheese-database,cheese-orchestrator,cheese-electrostatics-inference,cheese-inference,cheese-alignment-service"
+export PATH="$HOME/.local/bin/cheese:$PATH"
+
+step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+fail() { printf '\n\033[1mStopped:\033[0m %s\nSend the output above to DeepMedChem.\n' "$*" >&2; exit 1; }
+
+[ -f "$CONF" ] || fail "$CONF not found: run this as the user CHEESE is installed for."
+docker ps >/dev/null 2>&1 || fail "'docker ps' does not work for $(id -un)."
+
+step "1/6 Installing the current CHEESE scripts"
+REPO_FOLDER="$REPO" bash "$REPO/scripts/update-scripts" || fail "the scripts could not be installed."
+
+step "2/6 Updating $CONF"
+backup="$CONF.before-upgrade-$(date +%Y%m%d-%H%M%S)"
+cp -p "$CONF" "$backup"
+sed -i '/^CHEESE_PASSWORD=/d;/^CHEESE_PACKAGE=/d' "$CONF"
+echo "CHEESE_PACKAGE=$PACKAGE" >> "$CONF"
+echo "Saved the previous version as $backup"
+grep -E '^CHEESE_(CUSTOMER|PACKAGE)=' "$CONF"
+
+step "3/6 AWS access key"
+if cheese aws-auth --check >/dev/null 2>&1; then
+  echo "A working key is already stored."
+else
+  echo "Paste the access key ID and then the secret access key you received."
+  cheese aws-auth || fail "the access key was not accepted."
+fi
+
+step "4/6 Downloading the new CHEESE images (about 45 GB, this takes a while)"
+echo y | cheese update || fail "the images could not be downloaded."
+
+step "5/6 Checking the licence"
+cheese check-license || fail "the licence is not valid for the new version. Your old containers were not touched."
+
+step "6/6 Replacing the old containers and starting CHEESE"
+old=$(docker ps -a --format '{{.ID}} {{.Image}}' | awk '/azurecr/ {print $1}')
+if [ -n "$old" ]; then
+  echo "Removing the old containers (their images stay on disk):"
+  for id in $old; do docker inspect -f '  {{.Name}}  {{.Config.Image}}' "$id"; docker rm -f "$id" >/dev/null; done
+fi
+cheese start || fail "CHEESE did not start."
+
+step "Status"
+cheese doctor || true
+printf '\nCHEESE is upgraded. Open the UI address printed above in a browser.\n'
