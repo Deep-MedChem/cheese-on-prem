@@ -3,7 +3,6 @@
 # Default profile (no profile flag): db + jobs + orchestrator + ui + inference.
 # `--profile sso` adds nginx + oauth2-proxy for HTTPS + corporate IdP auth.
 #
-# Image tags interpolate ${CHEESE_CUSTOMER} (set by ~/.config/cheese/cheese-env.sh).
 # Per-container env comes from ~/.config/cheese/cheese-env-file.conf via env_file.
 #
 # Container names are stable (no random uuid) — restarting one service no longer
@@ -28,10 +27,8 @@
 
 # Image paths. Images live at on-prem/cheese/<image> — one repository per
 # product image, no customer segment: the images are customer-agnostic and a
-# tailored build is a tag, not a repository. cheese-database and
-# cheese-orchestrator have moved; the remaining services below still use the
-# older on-prem/<image>/${CHEESE_CUSTOMER} layout and follow as each one's
-# on-prem build is repointed.
+# tailored build is a tag, not a repository. CHEESE_CUSTOMER no longer takes
+# part in any image path.
 x-cheese-db-image: &cheese-db-image
   image: ${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/on-prem/cheese/cheese-database:${CHEESE_IMAGE_TAG:-latest}
 
@@ -175,7 +172,7 @@ services:
   # variant independently of the other images, defaulting to the plain channel tag;
   # `cheese setup-supabase` sets it to <channel>-auth so accounts work.
   ui:
-    image: ${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/on-prem/cheese-search-ui/${CHEESE_CUSTOMER}:${CHEESE_UI_IMAGE_TAG:-${CHEESE_IMAGE_TAG:-latest}}
+    image: ${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/on-prem/cheese/cheese-search-ui:${CHEESE_UI_IMAGE_TAG:-${CHEESE_IMAGE_TAG:-latest}}
     container_name: cheese-ui
     <<: *hardening
     environment:
@@ -218,7 +215,7 @@ services:
   # Registered on cheese-network under the alias 'cheese-inference' (which is the
   # hardcoded default in the UI's server.ts, so no extra config needed).
   inference:
-    image: ${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/on-prem/cheese-electrostatics-inference/${CHEESE_CUSTOMER}:latest
+    image: ${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/on-prem/cheese/cheese-electrostatics-inference:latest
     container_name: cheese-inference
     cap_drop: ["ALL"]
     security_opt:
@@ -254,7 +251,7 @@ services:
   # (develop→:develop, main→:latest), so it follows ${CHEESE_IMAGE_TAG:-latest}.
   # (inference, by contrast, has no per-branch on-prem build and stays :latest.)
   alignment:
-    image: ${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/on-prem/cheese-alignment-service/${CHEESE_CUSTOMER}:${CHEESE_IMAGE_TAG:-latest}
+    image: ${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/on-prem/cheese/cheese-alignment-service:${CHEESE_IMAGE_TAG:-latest}
     container_name: cheese-alignment
     <<: [*hardening, *cheese-data-mounts]
     env_file:
@@ -284,7 +281,7 @@ services:
   # via KETCHER_ORIGIN (see the ui service). No depends_on: like inference/alignment
   # it's optional; if it's down the editor just fails to load, nothing else breaks.
   ketcher:
-    image: ${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/on-prem/ketcher/${CHEESE_CUSTOMER}:latest
+    image: ${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}/on-prem/cheese/ketcher:latest
     container_name: cheese-ketcher
     cap_drop: ["ALL"]
     security_opt:

@@ -15,14 +15,14 @@ ACR = "cheese.azurecr.io"
 OWN = [
     f"{ECR}/on-prem/cheese/cheese-database:develop",
     f"{ECR}/on-prem/cheese/cheese-orchestrator:develop",
-    f"{ECR}/on-prem/cheese-search-ui/acme:develop",
-    f"{ECR}/on-prem/ketcher/acme:latest",
+    f"{ECR}/on-prem/cheese/cheese-search-ui:develop",
+    f"{ECR}/on-prem/cheese/ketcher:latest",
 ]
-PACKAGE_ONLY = f"{ECR}/on-prem/cheese-inference/acme:latest"  # pulled by update-images, not in the compose file
+PACKAGE_ONLY = f"{ECR}/on-prem/cheese/cheese-inference:latest"  # pulled by update-images, not in the compose file
 OTHER_CLASSIC = [
     f"{ECR}/on-prem/cheese/cheese-database:latest",          # a second install on the main channel
     f"{ECR}/on-prem/cheese/cheese-orchestrator:<none>",      # an older pull kept for rollback
-    f"{ECR}/on-prem/cheese-search-ui/other:develop",         # another customer segment
+    f"{ECR}/on-prem/cheese-search-ui/acme:develop",          # pulled before the move to on-prem/cheese
 ]
 NOT_CLASSIC = [
     f"{ECR}/on-prem/cheese/dmc-platform-backend:2026.12.0",  # CHEESE V2
