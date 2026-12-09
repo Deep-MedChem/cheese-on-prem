@@ -13,8 +13,10 @@ REPO_NAME="cheese.azurecr.io 815935788477.dkr.ecr.us-east-1.amazonaws.com"
 
 # Only the classic stack's own repositories. The registry also serves CHEESE V2
 # and other DeepMedChem products; matching on the registry alone deleted their
-# images (and force-removed their containers) from a host that runs both.
-CLASSIC_REPOS="on-prem/cheese/cheese-database on-prem/cheese/cheese-orchestrator on-prem/cheese-search-ui/ on-prem/cheese-electrostatics-inference/ on-prem/cheese-inference/ on-prem/cheese-alignment-service/ on-prem/ketcher/"
+# images (and force-removed their containers) from a host that runs both. The
+# old on-prem/<image>/<customer> paths stay listed for hosts that pulled there
+# before every image moved to on-prem/cheese/<image>.
+CLASSIC_REPOS="on-prem/cheese/cheese-database on-prem/cheese/cheese-orchestrator on-prem/cheese/cheese-search-ui on-prem/cheese/cheese-electrostatics-inference on-prem/cheese/cheese-inference on-prem/cheese/cheese-alignment-service on-prem/cheese/ketcher on-prem/cheese-search-ui/ on-prem/cheese-electrostatics-inference/ on-prem/cheese-inference/ on-prem/cheese-alignment-service/ on-prem/ketcher/"
 PROJECT="${COMPOSE_PROJECT_NAME:-cheese}"
 COMPOSE_FILE="${REPO_FOLDER:-}/docker-compose.yml"
 
@@ -23,7 +25,8 @@ COMPOSE_FILE="${REPO_FOLDER:-}/docker-compose.yml"
 REGISTRIES="${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com} $REPO_NAME"
 
 # classic_refs: keep the stdin references (repo:tag or repo@digest) that are in
-# a classic repository of one of those registries.
+# a classic repository of one of those registries. Any tag: a container of this
+# compose project is Classic whatever its tag (CHEESE V2 runs as cheese-v2-*).
 classic_refs() {
     awk -v prefixes="$REGISTRIES" -v repos="$CLASSIC_REPOS" '
         BEGIN { n = split(prefixes, p, " "); m = split(repos, r, " ") }
@@ -31,6 +34,13 @@ classic_refs() {
             want = p[i] "/" r[j]; rest = substr($1, length(want) + 1, 1)
             if (index($1, want) == 1 && (substr(want, length(want)) == "/" || rest == ":" || rest == "@")) {
               print $1; next } } }' | sort -u
+}
+
+# without_v2_ui: drop the CHEESE V2 UI, which shares on-prem/cheese/cheese-search-ui
+# with the Classic UI and is tagged v2-* or with a release version. Only for the
+# images no installation of ours names; never for what is removed.
+without_v2_ui() {
+    grep -vE '/on-prem/cheese/cheese-search-ui:(v2-|[0-9])' || true
 }
 
 # Mirror the channel resolution in scripts/_compose-env.
@@ -47,6 +57,9 @@ fi
 compose_refs() {
     (
         export CHEESE_IMAGE_TAG UID
+        case "${CHEESE_UI_IMAGE_TAG:-}" in
+            *-auth) export CHEESE_UI_REPOSITORY="on-prem/cheese-search-ui/${CHEESE_CUSTOMER:-cheese-customer}" ;;
+        esac
         for registry in $REGISTRIES; do
             CHEESE_REGISTRY="$registry" docker compose -p "$PROJECT" -f "$COMPOSE_FILE" \
                 config --images 2>/dev/null || exit 1
@@ -67,9 +80,9 @@ package_refs() {
                 cheese-database|cheese-orchestrator|cheese-alignment-service) tag="$CHEESE_IMAGE_TAG" ;;
                 *) tag="latest" ;;
             esac
-            case "$image" in
-                cheese-database|cheese-orchestrator) echo "$registry/on-prem/cheese/$image:$tag" ;;
-                *) echo "$registry/on-prem/$image/${CHEESE_CUSTOMER:-}:$tag" ;;
+            case "$image:$tag" in
+                cheese-search-ui:*-auth) echo "$registry/on-prem/cheese-search-ui/${CHEESE_CUSTOMER:-cheese-customer}:$tag" ;;
+                *) echo "$registry/on-prem/cheese/$image:$tag" ;;
             esac
         done
     done
@@ -180,7 +193,7 @@ if [[ "$remove_images" == "y" || "$remove_images" == "Y" ]]; then
 
     # Anything else in the classic repositories belongs to another install or
     # is an older pull: say so instead of deleting it.
-    left=$(docker images --digests --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | classic_refs | grep -c . || true)
+    left=$(docker images --digests --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | classic_refs | without_v2_ui | grep -c . || true)
     if [[ "${left:-0}" -gt 0 ]]; then
         echo "Left in place: $left other CHEESE Classic image reference(s) on this host (another installation, or older pulls)."
         echo "Remove them yourself with 'docker rmi <image>' if nothing else needs them."

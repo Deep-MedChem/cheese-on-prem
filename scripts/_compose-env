@@ -45,6 +45,14 @@ fi
 # `cheese update-images` pulled.
 export CHEESE_REGISTRY="${CHEESE_REGISTRY:-815935788477.dkr.ecr.us-east-1.amazonaws.com}"
 
+# The accounts UI (<channel>-auth, selected by `cheese setup-supabase`) is not
+# built into on-prem/cheese/cheese-search-ui; it stays at the older per-customer
+# path. Mirrored in update-images and uninstall-cheese.
+case "${CHEESE_UI_IMAGE_TAG:-}" in
+  *-auth) export CHEESE_UI_REPOSITORY="on-prem/cheese-search-ui/${CHEESE_CUSTOMER:-cheese-customer}" ;;
+  *)      export CHEESE_UI_REPOSITORY="on-prem/cheese/cheese-search-ui" ;;
+esac
+
 # Load the human-readable port map (config/ports.env) so its values feed both
 # docker-compose interpolation and ensure_all_free_ports below. A value already
 # present in the environment wins (so `API_HOST_PORT=9999 cheese start` and the

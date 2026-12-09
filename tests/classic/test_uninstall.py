@@ -15,18 +15,19 @@ ACR = "cheese.azurecr.io"
 OWN = [
     f"{ECR}/on-prem/cheese/cheese-database:develop",
     f"{ECR}/on-prem/cheese/cheese-orchestrator:develop",
-    f"{ECR}/on-prem/cheese-search-ui/acme:develop",
-    f"{ECR}/on-prem/ketcher/acme:latest",
+    f"{ECR}/on-prem/cheese/cheese-search-ui:develop",
+    f"{ECR}/on-prem/cheese/ketcher:latest",
 ]
-PACKAGE_ONLY = f"{ECR}/on-prem/cheese-inference/acme:latest"  # pulled by update-images, not in the compose file
+PACKAGE_ONLY = f"{ECR}/on-prem/cheese/cheese-inference:latest"  # pulled by update-images, not in the compose file
 OTHER_CLASSIC = [
     f"{ECR}/on-prem/cheese/cheese-database:latest",          # a second install on the main channel
     f"{ECR}/on-prem/cheese/cheese-orchestrator:<none>",      # an older pull kept for rollback
-    f"{ECR}/on-prem/cheese-search-ui/other:develop",         # another customer segment
+    f"{ECR}/on-prem/cheese-search-ui/acme:develop",          # pulled before the move to on-prem/cheese
 ]
 NOT_CLASSIC = [
     f"{ECR}/on-prem/cheese/dmc-platform-backend:2026.12.0",  # CHEESE V2
     f"{ECR}/on-prem/cheese/cheese-search-ui:v2-dev",         # CHEESE V2 UI
+    f"{ECR}/on-prem/cheese/cheese-search-ui:2026.12.0-r2",   # CHEESE V2 UI, release tag
     f"{ECR}/on-prem/cheese/cheese-database-tools:develop",   # same prefix, different repository
     "nginx:alpine",
 ]
@@ -91,6 +92,26 @@ class UninstallTest(unittest.TestCase):
         state, _ = self.run_uninstall([pinned] + OTHER_CLASSIC, [{"id": "own1", "image": pinned, "project": "cheese"}])
         self.assertEqual(state["images"], OTHER_CLASSIC)
         self.assertEqual(state["containers"], [])
+
+    def test_a_version_tagged_container_goes_and_a_v2_ui_on_the_same_host_stays(self):
+        versioned = f"{ECR}/on-prem/cheese/cheese-database:2026.12.1"
+        v2_ui = [ref for ref in NOT_CLASSIC if "cheese-search-ui" in ref]
+        containers = [
+            {"id": "own1", "image": versioned, "project": "cheese"},
+            {"id": "v2ui", "image": v2_ui[0], "project": "cheese-v2-1a2b3c4d"},
+        ]
+        state, result = self.run_uninstall([versioned] + NOT_CLASSIC, containers)
+        self.assertEqual([c["id"] for c in state["containers"]], ["v2ui"])
+        self.assertEqual(state["images"], NOT_CLASSIC)
+        self.assertIn(f"Removing image: {versioned}", result.stdout)
+        self.assertNotIn("Left in place", result.stdout)
+        self.assertIn("CHEESE has been uninstalled.", result.stdout)
+
+    def test_an_accounts_install_loses_its_auth_ui_from_the_older_path(self):
+        auth_ui = f"{ECR}/on-prem/cheese-search-ui/acme:develop-auth"
+        state, result = self.run_uninstall([auth_ui] + NOT_CLASSIC, [], CHEESE_UI_IMAGE_TAG="develop-auth")
+        self.assertEqual(state["images"], NOT_CLASSIC)
+        self.assertIn(f"Removing image: {auth_ui}", result.stdout)
 
     def test_answering_no_keeps_every_image(self):
         state, _ = self.run_uninstall(OWN + OTHER_CLASSIC, [], answers="n\nn\nn\n")
