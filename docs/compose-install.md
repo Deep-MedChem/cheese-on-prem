@@ -148,6 +148,20 @@ cheese update
 ```
 It pulls the latest scripts from this repo and writes them as well as the images from the container repository.
 
+#### Installs from before July 2026 (Azure registry, `CHEESE_PASSWORD`)
+
+`cheese update` stops with "needs CHEESE_AWS_ACCESS_KEY_ID": the old registry is
+gone. Ask us for an AWS access key, then run, as the user CHEESE runs as:
+
+```bash
+cd ~/cheese/cheese-on-prem && git pull --ff-only && bash scripts/upgrade-from-azure
+```
+
+It asks for the key, installs the current scripts, updates the image list in
+`cheese-env-file.conf` (keeping a copy of the old file), downloads the images,
+checks your licence and only then replaces the old containers. If it stops,
+fix what it reports and run the same command again.
+
 ### Troubleshooting
 
 ```bash
