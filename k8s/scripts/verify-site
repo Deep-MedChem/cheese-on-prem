@@ -46,8 +46,11 @@ def main():
         except OSError as exc:
             raise ValueError(f"cannot reach {base} ({exc}). "
                              "Run this from a network that reaches the site address.") from None
-        actual = {lib["database_id"]: lib["release_id"] for lib in catalog["libraries"]}
-        if actual != expected or len(catalog["libraries"]) != len(expected):
+        # The site's own libraries (imported by the customer) are not part of the delivery.
+        delivered = [lib for lib in catalog["libraries"] if not lib.get("custom_library")]
+        own = len(catalog["libraries"]) - len(delivered)
+        actual = {lib["database_id"]: lib["release_id"] for lib in delivered}
+        if actual != expected or len(delivered) != len(expected):
             raise ValueError(f"catalogue mismatch: expected {expected}, found {actual}")
         for db, rev in expected.items():
             result = call("/api/v2/search", {"database_id": db, "query_smiles": "CCO", "limit": 1})
@@ -55,6 +58,8 @@ def main():
                     or len(result["results"]) != 1 or not result["results"][0].get("smiles")):
                 raise ValueError(f"unexpected search result for {db} / {rev}")
             print(f"{db} / {rev}: catalogued and searched successfully")
+        if own:
+            print(f"{own} custom {'library' if own == 1 else 'libraries'} of the site (not checked)")
     except (ValueError, KeyError, TypeError, OSError, error.HTTPError) as exc:
         parser.exit(1, f"Site check failed: {exc}\n")
 

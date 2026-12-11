@@ -18,20 +18,22 @@ platform:
     enabled: true
     # existingClaim: my-custom-libraries   # optional: its own volume instead of the data claim
     # signingKeySecret: cheese-custom-key  # optional: see "Signing key" below
-  resources:                               # leave room for one build (see Sizing)
-    requests: { cpu: "2", memory: 34Gi }
-    limits:   { memory: 34Gi }
 ```
 
-`helm upgrade` with these values. The libraries are kept in the `custom-libraries/` folder of
+Keep your site's `platform.resources`: the build needs headroom inside that limit (see
+Sizing), not a smaller limit. Deploy with these values the way your site is installed
+(`helm upgrade` for a chart install). **Protected cluster installs** (`./cheese install`):
+the protected installer does not accept this setting yet; ask DeepMedChem before enabling it. The libraries are kept in the `custom-libraries/` folder of
 the data claim, mounted writable in the API pod (the delivered releases stay read-only), or
 on `existingClaim`. With `platform.replicas` above 1 use an `existingClaim` that every
 replica can write (ReadWriteMany).
 
 **Sizing.** Disk: about 0.9 GB per million molecules plus the imported file, and room for a
 second version while an update builds. Memory: an import is built inside the API pod, one at
-a time: about 1.5 GiB for a million molecules, more for larger files; searching an imported
-library adds little. Time: about 10 minutes per million molecules with the default two build
+a time, within the pod's memory limit: about 1.5 GiB for a million molecules (measured), more
+for larger files; searching an imported library adds little. If the pod runs out of memory
+during a build, the build is marked failed after the restart (it is not started again by
+itself): split the file, or raise the limit, and import again. Time: about 10 minutes per million molecules with the default two build
 processes (`customLibraries.buildWorkers`), measured on a laptop.
 
 ## 2. Prepare the file
@@ -80,9 +82,21 @@ scripts/custom-library $SITE delete  "Internal 2026-12"   # removes the files an
 The same operations are in the API reference under **Custom libraries**
 (`/api/v2/custom-libraries`).
 
-Large files through an ingress: an NGINX ingress refuses request bodies above 1 MiB by
-default. Use the port-forward above, or set `nginx.ingress.kubernetes.io/proxy-body-size` on
-the API ingress.
+**From the web page.** Under the database list, **Custom libraries** imports a file, shows its
+build and rejected rows, and hides or deletes a library. The upload goes through your site
+ingress to the UI pod, which streams it to the API. An NGINX ingress refuses request bodies
+above 1 MiB by default: on the Ingress you created for the UI set, for example,
+
+```yaml
+nginx.ingress.kubernetes.io/proxy-body-size: "4g"         # the largest file you will import
+nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+```
+
+or import large files with the port-forward above.
+
+`verify` and `status` check the delivered libraries only; they list your own libraries
+without checking them.
 
 ## Signing key
 
