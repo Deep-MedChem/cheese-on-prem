@@ -58,8 +58,10 @@ move it somewhere real. Work top to bottom.
 - [ ] Real hostname and TLS on `platformUi.ingress`.
 - [ ] The UI is account-free: put your SSO in front (ingress authentication
       annotations, or an ALB with OIDC).
-- [ ] `platform.ingress` (the raw API for the SDK) stays off unless it is behind
-      your authentication.
+- [ ] `platform.ingress` (the raw API for the SDK): callers send the key in
+      Secret `cheese-api-key` as `x-api-key`. The UI origin also serves
+      `/api/v2` and adds the key itself, so the SSO in front of the UI is what
+      limits who can search.
 - [ ] Long searches: the ingress read timeout is 600 s by default (nginx
       annotation); set your controller's equivalent.
 
