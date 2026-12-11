@@ -31,7 +31,11 @@
 {{- fail "platform.licence.clusterBound needs networkPolicy.apiServer.egressTo: the kubernetes Service IP and the API server addresses, as ipBlocks (site-install identity prints them; kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes)" -}}
 {{- end -}}
 {{- end -}}
-{{- $reserved := list "ENVIRONMENT" "ONPREM_SEARCH_ONLY" "LOCAL_LIBRARY_MANIFESTS_JSON" "MODEL_ROOT" "MODEL_MANIFEST_SHA256" "RELEASE_PUBLIC_KEY_B64" "CORS_ORIGINS" "DMC_HOST_ID_FILE" "DMC_LICENSE_FILE" "DMC_LICENSE_V1_FILE" "DMC_LICENSE" "KUBERNETES_SERVICE_HOST" "KUBERNETES_SERVICE_PORT" -}}
+{{- $reserved := list "ENVIRONMENT" "ONPREM_SEARCH_ONLY" "LOCAL_LIBRARY_MANIFESTS_JSON" "MODEL_ROOT" "MODEL_MANIFEST_SHA256" "RELEASE_PUBLIC_KEY_B64" "CORS_ORIGINS" "DMC_HOST_ID_FILE" "DMC_LICENSE_FILE" "DMC_LICENSE_V1_FILE" "DMC_LICENSE" "KUBERNETES_SERVICE_HOST" "KUBERNETES_SERVICE_PORT" "CUSTOM_LIBRARIES_DIR" "CUSTOM_LIBRARY_SIGNING_KEY_B64" -}}
+{{- $cl := $p.customLibraries | default (dict) -}}
+{{- if and $cl.enabled (gt (int $p.replicas) 1) (not $cl.existingClaim) -}}
+{{- fail "platform.customLibraries with replicas > 1 needs customLibraries.existingClaim on a ReadWriteMany volume" -}}
+{{- end -}}
 {{- range $p.extraEnv }}{{ if has .name $reserved }}{{ fail (printf "platform.extraEnv cannot set %s (part of the release contract)" .name) }}{{ end }}{{ end -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -77,7 +81,7 @@ spec:
       terminationGracePeriodSeconds: {{ $p.terminationGracePeriodSeconds }}
       securityContext:
         {{- toYaml $p.podSecurityContext | nindent 8 }}
-      {{- if or $p.waitForData (and (eq $p.cache.type "pvc") (not $p.cache.pvc.existingClaim)) }}
+      {{- if or $p.waitForData (and (eq $p.cache.type "pvc") (not $p.cache.pvc.existingClaim)) $cl.enabled }}
       initContainers:
         {{- if $p.waitForData }}
         # Waits for releaseSync on a first install; fails on a manifest that does not match the release.
@@ -147,6 +151,32 @@ spec:
             - name: cache
               mountPath: /cache
         {{- end }}
+        {{- if $cl.enabled }}
+        # Hand the custom-libraries folder to the service user (non-recursive); kubelet
+        # creates a missing subPath folder as root.
+        - name: prepare-custom-libraries
+          image: {{ include "cheese.image" (list $root $p.image "dmc-platform-backend") | quote }}
+          imagePullPolicy: {{ $p.image.pullPolicy }}
+          command: ["python", "-I", "-c", "import os; os.chown('/custom-libraries', {{ $p.podSecurityContext.runAsUser }}, {{ $p.podSecurityContext.runAsGroup }})"]
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL], add: [CHOWN] }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            {{- if $cl.existingClaim }}
+            - name: custom-libraries
+              mountPath: /custom-libraries
+            {{- else }}
+            - name: data
+              mountPath: /custom-libraries
+              subPath: custom-libraries
+            {{- end }}
+        {{- end }}
       {{- end }}
       containers:
         - name: platform
@@ -189,6 +219,19 @@ spec:
             - name: DMC_LICENSE_V1_FILE
               value: {{ printf "/licenses/agent/%s" (base (include "cheese.licenseFileRelPath" $root)) | quote }}
             {{- end }}
+            {{- if $cl.enabled }}
+            - name: CUSTOM_LIBRARIES_DIR
+              value: /custom-libraries
+            - name: CUSTOM_LIBRARY_BUILD_WORKERS
+              value: {{ $cl.buildWorkers | default 2 | quote }}
+            - name: CUSTOM_LIBRARY_MAX_COUNT
+              value: {{ $cl.maxCount | default 20 | quote }}
+            {{- if $cl.signingKeySecret }}
+            - name: CUSTOM_LIBRARY_SIGNING_KEY_B64
+              valueFrom:
+                secretKeyRef: {name: {{ $cl.signingKeySecret | quote }}, key: CUSTOM_LIBRARY_SIGNING_KEY_B64}
+            {{- end }}
+            {{- end }}
             {{- with $p.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -228,6 +271,16 @@ spec:
               mountPath: /licenses/v0
               readOnly: true
             {{- end }}
+            {{- if $cl.enabled }}
+            {{- if $cl.existingClaim }}
+            - name: custom-libraries
+              mountPath: /custom-libraries
+            {{- else }}
+            - name: data
+              mountPath: /custom-libraries
+              subPath: custom-libraries
+            {{- end }}
+            {{- end }}
             - name: cache
               mountPath: /var/cache/dmc-platform
             - name: runtime
@@ -238,6 +291,11 @@ spec:
         {{- if $hostId }}
         - name: host-id
           hostPath: {path: /etc/machine-id, type: File}
+        {{- end }}
+        {{- if and $cl.enabled $cl.existingClaim }}
+        - name: custom-libraries
+          persistentVolumeClaim:
+            claimName: {{ $cl.existingClaim | quote }}
         {{- end }}
         - name: data
           persistentVolumeClaim:

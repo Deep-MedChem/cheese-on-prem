@@ -161,6 +161,20 @@ expect_fail connected-grant-is-licence "must be its own file in the folder" "$wo
   --set licensingAgent.protectedGrantFile=licensing/cheese_license_file.json
 expect_fail connected-grant-is-state "must be its own file in the folder" "$work/rel" "${minimal[@]}" "${connected[@]}" \
   --set licensingAgent.statePath=licensing/state.json --set licensingAgent.protectedGrantFile=licensing/state.json
+# Custom libraries: a writable custom-libraries folder on the data claim, or its own claim.
+render custom-libraries "$work/rel" "${minimal[@]}" --set platform.customLibraries.enabled=true \
+  --set platform.customLibraries.signingKeySecret=cheese-custom-key
+if grep -q 'subPath: custom-libraries' "$work/custom-libraries.yaml" \
+  && grep -q 'value: /custom-libraries' "$work/custom-libraries.yaml" \
+  && grep -q 'name: "cheese-custom-key", key: CUSTOM_LIBRARY_SIGNING_KEY_B64' "$work/custom-libraries.yaml" \
+  && grep -q 'prepare-custom-libraries' "$work/custom-libraries.yaml"; then
+  pass "custom libraries mounted"; else bad "custom libraries mounted"; fi
+render custom-libraries-claim "$work/rel" "${minimal[@]}" --set platform.customLibraries.enabled=true \
+  --set platform.customLibraries.existingClaim=cheese-custom --set platform.replicas=2
+if grep -q 'claimName: "cheese-custom"' "$work/custom-libraries-claim.yaml"; then
+  pass "custom libraries claim"; else bad "custom libraries claim"; fi
+if grep -q 'CUSTOM_LIBRARIES_DIR' "$work/released-minimal.yaml"; then
+  bad "custom libraries off by default"; else pass "custom libraries off by default"; fi
 # The README's site-values example (Install, 2. Your values), placeholders filled in.
 agent_digest="sha256:$(printf 'a%.0s' $(seq 64))"
 awk '/^# my-site.yaml$/{f=1} f&&/^```$/{exit} f' "$here/../README.md" \
@@ -170,7 +184,8 @@ if grep -q "dmch-licensing-agent@$agent_digest" "$work/readme-site.yaml" && grep
   pass "readme site values applied"; else bad "readme site values applied"; fi
 
 for name in released-minimal released-upgrade released-defaults released-options quickstart readme-site \
-  released-cluster released-cluster-scope released-cluster-no-policy released-protected-connected; do
+  released-cluster released-cluster-scope released-cluster-no-policy released-protected-connected \
+  custom-libraries custom-libraries-claim; do
   if $KUBECONFORM -strict -summary -kubernetes-version "$KUBE_VERSION" <"$work/$name.yaml" >"$work/kc.out" 2>&1; then
     pass "kubeconform $name"
   else
@@ -249,6 +264,10 @@ expect_fail cache-pvc-replicas "needs platform.replicas=1" "$work/rel" "${minima
   --set platform.cache.type=pvc --set platform.replicas=2
 expect_fail reserved-kube-env "release contract" "$work/rel" "${minimal[@]}" \
   --set 'platform.extraEnv[0].name=KUBERNETES_SERVICE_HOST' --set 'platform.extraEnv[0].value=10.0.0.1'
+expect_fail custom-libraries-replicas "needs customLibraries.existingClaim" "$work/rel" "${minimal[@]}" \
+  --set platform.customLibraries.enabled=true --set platform.replicas=2
+expect_fail reserved-custom-env "release contract" "$work/rel" "${minimal[@]}" \
+  --set 'platform.extraEnv[0].name=CUSTOM_LIBRARIES_DIR' --set 'platform.extraEnv[0].value=/x'
 
 cp -R "$work/rel" "$work/rel-v"
 sed -i 's/^version: .*/version: 2026.12.1/' "$work/rel-v/Chart.yaml"
