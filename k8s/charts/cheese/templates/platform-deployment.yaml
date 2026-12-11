@@ -33,8 +33,12 @@
 {{- end -}}
 {{- $reserved := list "ENVIRONMENT" "ONPREM_SEARCH_ONLY" "LOCAL_LIBRARY_MANIFESTS_JSON" "MODEL_ROOT" "MODEL_MANIFEST_SHA256" "RELEASE_PUBLIC_KEY_B64" "CORS_ORIGINS" "DMC_HOST_ID_FILE" "DMC_LICENSE_FILE" "DMC_LICENSE_V1_FILE" "DMC_LICENSE" "KUBERNETES_SERVICE_HOST" "KUBERNETES_SERVICE_PORT" "CUSTOM_LIBRARIES_DIR" "CUSTOM_LIBRARY_SIGNING_KEY_B64" -}}
 {{- $cl := $p.customLibraries | default (dict) -}}
-{{- if and $cl.enabled (gt (int $p.replicas) 1) (not $cl.existingClaim) -}}
-{{- fail "platform.customLibraries with replicas > 1 needs customLibraries.existingClaim on a ReadWriteMany volume" -}}
+{{- /* One API process owns the custom libraries (its queue, its recovery at startup): never two pods at once. */ -}}
+{{- if and $cl.enabled (gt (int $p.replicas) 1) -}}
+{{- fail "platform.customLibraries needs platform.replicas: 1 (one API pod builds and recovers the libraries)" -}}
+{{- end -}}
+{{- if and $cl.enabled (ne $p.strategy "Recreate") -}}
+{{- fail "platform.customLibraries needs platform.strategy: Recreate (a rolling update runs two API pods at once)" -}}
 {{- end -}}
 {{- range $p.extraEnv }}{{ if has .name $reserved }}{{ fail (printf "platform.extraEnv cannot set %s (part of the release contract)" .name) }}{{ end }}{{ end -}}
 apiVersion: apps/v1

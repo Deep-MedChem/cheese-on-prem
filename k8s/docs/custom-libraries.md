@@ -27,8 +27,8 @@ Sizing), not a smaller limit. Deploy with these values the way your site is inst
 node, on storage that applies the pod's `fsGroup`; the protected data claim stays read-only, and
 `signingKeySecret` is not accepted (the key is kept in that volume). The libraries are kept in the `custom-libraries/` folder of
 the data claim, mounted writable in the API pod (the delivered releases stay read-only), or
-on `existingClaim`. With `platform.replicas` above 1 use an `existingClaim` that every
-replica can write (ReadWriteMany).
+on `existingClaim`. One API pod owns them: the chart requires `platform.replicas: 1` and
+`platform.strategy: Recreate` (the defaults) while custom libraries are enabled.
 
 **Sizing.** Disk: about 0.9 GB per million molecules plus the imported file, and room for a
 second version while an update builds. Memory: an import is built inside the API pod, one at

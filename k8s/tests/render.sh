@@ -170,7 +170,7 @@ if grep -q 'subPath: custom-libraries' "$work/custom-libraries.yaml" \
   && grep -q 'prepare-custom-libraries' "$work/custom-libraries.yaml"; then
   pass "custom libraries mounted"; else bad "custom libraries mounted"; fi
 render custom-libraries-claim "$work/rel" "${minimal[@]}" --set platform.customLibraries.enabled=true \
-  --set platform.customLibraries.existingClaim=cheese-custom --set platform.replicas=2
+  --set platform.customLibraries.existingClaim=cheese-custom
 if grep -q 'claimName: "cheese-custom"' "$work/custom-libraries-claim.yaml"; then
   pass "custom libraries claim"; else bad "custom libraries claim"; fi
 if grep -q 'CUSTOM_LIBRARIES_DIR' "$work/released-minimal.yaml"; then
@@ -264,8 +264,13 @@ expect_fail cache-pvc-replicas "needs platform.replicas=1" "$work/rel" "${minima
   --set platform.cache.type=pvc --set platform.replicas=2
 expect_fail reserved-kube-env "release contract" "$work/rel" "${minimal[@]}" \
   --set 'platform.extraEnv[0].name=KUBERNETES_SERVICE_HOST' --set 'platform.extraEnv[0].value=10.0.0.1'
-expect_fail custom-libraries-replicas "needs customLibraries.existingClaim" "$work/rel" "${minimal[@]}" \
+expect_fail custom-libraries-replicas "needs platform.replicas: 1" "$work/rel" "${minimal[@]}" \
   --set platform.customLibraries.enabled=true --set platform.replicas=2
+expect_fail custom-libraries-replicas-claim "needs platform.replicas: 1" "$work/rel" "${minimal[@]}" \
+  --set platform.customLibraries.enabled=true --set platform.customLibraries.existingClaim=rwx \
+  --set platform.replicas=2
+expect_fail custom-libraries-rolling "needs platform.strategy: Recreate" "$work/rel" "${minimal[@]}" \
+  --set platform.customLibraries.enabled=true --set platform.strategy=RollingUpdate
 expect_fail reserved-custom-env "release contract" "$work/rel" "${minimal[@]}" \
   --set 'platform.extraEnv[0].name=CUSTOM_LIBRARIES_DIR' --set 'platform.extraEnv[0].value=/x'
 
