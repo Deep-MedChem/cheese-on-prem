@@ -20,9 +20,9 @@ cp "$1" "$work/chart/release.yaml"
 cp "$1" "$out/release.yaml"
 cp "$chart/values-offline.yaml" "$k8s/manifests/offline/"*.yaml "$out/"
 printf '%s\n' "$version" > "$out/VERSION"
-cp "$k8s/scripts/"{cheese,site-install,import-offline-data,transfer-images,verify-site,support-bundle,check-updates} "$out/"
+cp "$k8s/scripts/"{cheese,site-install,import-offline-data,transfer-images,verify-site,support-bundle,check-updates,custom-library} "$out/"
 cp "$k8s/../v2/install-notebook-kernel" "$out/"   # the SDK wheels travel in the core bundle
-cp "$k8s/docs/"{quick-airgap,airgap,support}.md "$out/"
+cp "$k8s/docs/"{quick-airgap,airgap,support,custom-libraries}.md "$out/"
 cp "$k8s/docs/kit-entry.md" "$out/README.md"
 cp -R "$k8s/docs/cluster-install" "$out/"
 # The packaged chart must render for the example site (plus an API address) before it ships.

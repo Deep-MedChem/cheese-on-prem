@@ -123,6 +123,18 @@ platform:
       className: ""                        # "" → deployment target default
       existingClaim: ""
 
+  # The site's own enumerated compounds, imported and searched in place (k8s/docs/custom-libraries.md;
+  # k8s/scripts/custom-library). Stored under the data claim's custom-libraries/ folder,
+  # mounted writable (the delivered releases stay read-only), or on existingClaim.
+  # ~0.9 GB per million molecules; an update needs room for two versions. A build runs in
+  # the API pod: leave about 1.5 GiB per million molecules of headroom in resources.
+  customLibraries:
+    enabled: false
+    existingClaim: ""                      # "" → the data claim, subPath custom-libraries
+    signingKeySecret: ""                   # Secret with CUSTOM_LIBRARY_SIGNING_KEY_B64; "" → a key kept in the folder
+    buildWorkers: 2
+    maxCount: 20                           # custom libraries per site
+
   runtimeSizeLimit: 1Gi                    # /var/lib/dmc-platform
   tmpSizeLimit: 2Gi                        # /tmp
 

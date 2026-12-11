@@ -17,6 +17,7 @@ the search libraries onto your storage.
 | Choose and install the licence | [docs/licensing-agent.md](docs/licensing-agent.md) |
 | Keep image pulls working, or mirror the images | [docs/image-pulls.md](docs/image-pulls.md) |
 | Understand the data volume | [docs/pvc-data-runbook.md](docs/pvc-data-runbook.md) |
+| Import and search your own compound libraries | [docs/custom-libraries.md](docs/custom-libraries.md) |
 | Move from a test cluster to production | [docs/production-checklist.md](docs/production-checklist.md) |
 | Upgrade, roll back, rotate the AWS key | [Upgrade and rollback](#upgrade-and-rollback), [Rotate the AWS key](#rotate-the-aws-key) below |
 | Look up a setting or an error | [Configuration notes](#configuration-notes), [Troubleshooting](#troubleshooting) below |
