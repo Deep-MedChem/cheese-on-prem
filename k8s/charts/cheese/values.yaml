@@ -156,8 +156,8 @@ platform:
     port: 8000
     annotations: {}
 
-  # Raw API for the Python SDK. Keyless: publish it only behind your own
-  # authentication (ALB OIDC, nginx auth-url, IP allow-list).
+  # Raw API for the Python SDK. Every call sends the key in Secret cheese-api-key
+  # as x-api-key.
   ingress:
     enabled: false
     className: ""                          # "" → deployment target default

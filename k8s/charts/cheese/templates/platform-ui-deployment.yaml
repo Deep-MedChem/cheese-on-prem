@@ -1,7 +1,7 @@
 {{- if .Values.platformUi.enabled -}}
 {{- $root := . -}}
 {{- $u := .Values.platformUi -}}
-{{- $reserved := list "PLATFORM_API_URL" "ONPREM_SEARCH_ONLY" "VITE_ONPREM_SEARCH_ONLY" "PORT" "HOST" -}}
+{{- $reserved := list "PLATFORM_API_URL" "PLATFORM_API_KEY" "ONPREM_SEARCH_ONLY" "VITE_ONPREM_SEARCH_ONLY" "PORT" "HOST" -}}
 {{- range $u.extraEnv }}{{ if has .name $reserved }}{{ fail (printf "platformUi.extraEnv cannot set %s" .name) }}{{ end }}{{ end -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -42,6 +42,11 @@ spec:
           env:
             - name: PLATFORM_API_URL
               value: {{ printf "http://cheese-platform:%v" $root.Values.platform.service.port | quote }}
+            - name: PLATFORM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: cheese-api-key
+                  key: apiKey
             - name: ONPREM_SEARCH_ONLY
               value: "true"
             - name: VITE_ONPREM_SEARCH_ONLY

@@ -295,7 +295,7 @@ Without the CronJob, recreate `cheese-ecr-pull` as in [The three Secrets](#the-t
 | Licence | the licence agent, a cluster licence file (`platform.licence.clusterBound`) or, for a first test, a one-node licence file: [docs/licensing-agent.md](docs/licensing-agent.md) |
 | Images | `onprem.registry` (a mirror), `onprem.pullSecret`: [docs/image-pulls.md](docs/image-pulls.md); per component `image.digest` (support override). `image.tag` only for an unreleased chart |
 | Network | `networkPolicy.ingressFrom` = your ingress controller (default: namespace `ingress-nginx`; ALB in IP mode: an `ipBlock` with the VPC CIDR). `networkPolicy.enabled: false` to manage policies yourself |
-| API for the Python SDK | `platform.ingress` (off). The API is keyless: publish it only behind your own authentication (ALB OIDC, nginx `auth-url`, IP allow-list) |
+| API for the Python SDK | `platform.ingress` (off). Every call sends the API key as `x-api-key`: `kubectl -n cheese get secret cheese-api-key -o jsonpath='{.data.apiKey}' \| base64 -d` |
 | SSO for the UI | your ingress controller's authentication annotations on `platformUi.ingress.annotations` |
 | Memory | `platform.resources`: memory request must equal the limit (the render enforces it), so the API is the last pod evicted. Size: [docs/v2-system-requirements.md](../docs/v2-system-requirements.md) |
 | Warm cache | `platform.cache.type: pvc` keeps the model snapshot and indexes across restarts; requires `strategy: Recreate` |
