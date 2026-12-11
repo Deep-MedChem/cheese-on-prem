@@ -22,8 +22,10 @@ platform:
 
 Keep your site's `platform.resources`: the build needs headroom inside that limit (see
 Sizing), not a smaller limit. Deploy with these values the way your site is installed
-(`helm upgrade` for a chart install). **Protected cluster installs** (`./cheese install`):
-the protected installer does not accept this setting yet; ask DeepMedChem before enabling it. The libraries are kept in the `custom-libraries/` folder of
+(`helm upgrade` for a chart install, `./cheese update` for a protected cluster install).
+**Protected cluster installs** need `existingClaim`: a PVC of its own, writable from the API
+node, on storage that applies the pod's `fsGroup`; the protected data claim stays read-only, and
+`signingKeySecret` is not accepted (the key is kept in that volume). The libraries are kept in the `custom-libraries/` folder of
 the data claim, mounted writable in the API pod (the delivered releases stay read-only), or
 on `existingClaim`. With `platform.replicas` above 1 use an `existingClaim` that every
 replica can write (ReadWriteMany).
