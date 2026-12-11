@@ -175,6 +175,16 @@ if grep -q 'claimName: "cheese-custom"' "$work/custom-libraries-claim.yaml"; the
   pass "custom libraries claim"; else bad "custom libraries claim"; fi
 if grep -q 'CUSTOM_LIBRARIES_DIR' "$work/released-minimal.yaml"; then
   bad "custom libraries off by default"; else pass "custom libraries off by default"; fi
+# Imports go through the chart's UI ingress: its 16m cap is lifted, a site's own value is kept, off changes nothing.
+ui_body() { awk '/^kind: Ingress/{f=1} f&&/proxy-body-size/{print $2; exit}' "$1" | tr -d '"'; }
+ui_buffering() { awk '/^kind: Ingress/{f=1} f&&/proxy-request-buffering/{print $2; exit}' "$1" | tr -d '"'; }
+render custom-libraries-ingress "$work/rel" "${minimal[@]}" --set platform.customLibraries.enabled=true
+render custom-libraries-ingress-own "$work/rel" "${minimal[@]}" --set platform.customLibraries.enabled=true \
+  --set-string 'platformUi.ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size=200m'
+if [ "$(ui_body "$work/custom-libraries-ingress.yaml")" = 4g ] && [ "$(ui_buffering "$work/custom-libraries-ingress.yaml")" = off ] \
+   && [ "$(ui_body "$work/custom-libraries-ingress-own.yaml")" = 200m ] && [ "$(ui_body "$work/released-minimal.yaml")" = 16m ] \
+   && [ -z "$(ui_buffering "$work/released-minimal.yaml")" ]; then
+  pass "custom libraries lift the UI ingress upload cap"; else bad "custom libraries lift the UI ingress upload cap"; fi
 # The README's site-values example (Install, 2. Your values), placeholders filled in.
 agent_digest="sha256:$(printf 'a%.0s' $(seq 64))"
 awk '/^# my-site.yaml$/{f=1} f&&/^```$/{exit} f' "$here/../README.md" \

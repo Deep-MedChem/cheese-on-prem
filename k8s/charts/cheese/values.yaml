@@ -134,6 +134,7 @@ platform:
     signingKeySecret: ""                   # Secret with CUSTOM_LIBRARY_SIGNING_KEY_B64; "" → a key kept in the folder
     buildWorkers: 2
     maxCount: 20                           # custom libraries per site
+    uploadBodySize: 4g                     # the chart's UI ingress accepts uploads this large (replaces its 16m)
 
   runtimeSizeLimit: 1Gi                    # /var/lib/dmc-platform
   tmpSizeLimit: 2Gi                        # /tmp

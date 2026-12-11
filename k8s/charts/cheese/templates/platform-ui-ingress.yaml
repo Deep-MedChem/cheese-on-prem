@@ -1,3 +1,17 @@
 {{- if and .Values.platformUi.enabled .Values.platformUi.ingress.enabled -}}
-{{ include "cheese.ingress" (list . .Values.platformUi.ingress "cheese-platform-ui" "platform-ui" .Values.platformUi.service.port "platformUi") }}
+{{- $ing := deepCopy .Values.platformUi.ingress -}}
+{{- $cl := .Values.platform.customLibraries | default (dict) -}}
+{{- if $cl.enabled -}}
+{{- /* Custom libraries are imported through this ingress: lift the chart's own 16m request cap
+     (a value the site set itself is kept) and stream the body instead of buffering it. */ -}}
+{{- $a := $ing.annotations | default (dict) -}}
+{{- if eq (toString (index $a "nginx.ingress.kubernetes.io/proxy-body-size" | default "")) "16m" -}}
+{{- $_ := set $a "nginx.ingress.kubernetes.io/proxy-body-size" ($cl.uploadBodySize | default "4g") -}}
+{{- end -}}
+{{- if not (hasKey $a "nginx.ingress.kubernetes.io/proxy-request-buffering") -}}
+{{- $_ := set $a "nginx.ingress.kubernetes.io/proxy-request-buffering" "off" -}}
+{{- end -}}
+{{- $_ := set $ing "annotations" $a -}}
+{{- end -}}
+{{ include "cheese.ingress" (list . $ing "cheese-platform-ui" "platform-ui" .Values.platformUi.service.port "platformUi") }}
 {{- end }}

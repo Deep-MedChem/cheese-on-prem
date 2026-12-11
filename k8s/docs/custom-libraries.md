@@ -8,6 +8,9 @@ properties are not available for your own libraries.
 The file is stored, built and searched on your cluster. Nothing is sent to DeepMedChem, and
 the API needs no restart to add, update, disable or delete a library.
 
+Custom libraries are available on Kubernetes installs (this chart) only; the Docker Compose
+install does not offer them yet.
+
 ## 1. Turn it on
 
 In your site values:
@@ -23,7 +26,8 @@ platform:
 Keep your site's `platform.resources`: the build needs headroom inside that limit (see
 Sizing), not a smaller limit. Deploy with these values the way your site is installed
 (`helm upgrade` for a chart install, `./cheese update` for a protected cluster install).
-**Protected cluster installs** need `existingClaim`: a PVC of its own, writable from the API
+**Protected cluster installs** need a protected add-on revision that accepts custom libraries
+(ask DeepMedChem; earlier add-ons refuse the setting), and `existingClaim`: a PVC of its own, writable from the API
 node, on storage that applies the pod's `fsGroup`; the protected data claim stays read-only, and
 `signingKeySecret` is not accepted (the key is kept in that volume). The libraries are kept in the `custom-libraries/` folder of
 the data claim, mounted writable in the API pod (the delivered releases stay read-only), or
@@ -86,8 +90,11 @@ The same operations are in the API reference under **Custom libraries**
 
 **From the web page.** Under the database list, **Custom libraries** imports a file, shows its
 build and rejected rows, and hides or deletes a library. The upload goes through your site
-ingress to the UI pod, which streams it to the API. An NGINX ingress refuses request bodies
-above 1 MiB by default: on the Ingress you created for the UI set, for example,
+ingress to the UI pod, which streams it to the API. With this chart's own UI ingress
+(`platformUi.ingress`) nothing is needed: while custom libraries are enabled it accepts uploads up
+to `customLibraries.uploadBodySize` (default `4g`) instead of its usual 16 MB and streams them, unless
+you set `proxy-body-size` yourself. An NGINX ingress you created yourself refuses request bodies
+above 1 MiB by default: on it set, for example,
 
 ```yaml
 nginx.ingress.kubernetes.io/proxy-body-size: "4g"         # the largest file you will import
