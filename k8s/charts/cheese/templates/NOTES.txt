@@ -16,8 +16,11 @@ Ready when:
 UI: {{ range .Values.platformUi.ingress.hosts }}http{{ if $.Values.platformUi.ingress.tls }}s{{ end }}://{{ . }}/ {{ end }}
 {{- end }}
 {{- if .Values.platform.ingress.enabled }}
-API: {{ range .Values.platform.ingress.hosts }}http{{ if $.Values.platform.ingress.tls }}s{{ end }}://{{ . }}/ {{ end }}(keyless: keep it behind your own authentication)
+API: {{ range .Values.platform.ingress.hosts }}http{{ if $.Values.platform.ingress.tls }}s{{ end }}://{{ . }}/ {{ end }}
 {{- end }}
+
+API key: every /api/v2 call sends it as the x-api-key header (the UI already does):
+  kubectl -n {{ .Release.Namespace }} get secret cheese-api-key -o jsonpath='{.data.apiKey}' | base64 -d
 {{- if .Values.platform.licence.clusterBound }}
 
 Licence: cluster licence file. The API checks the cluster ID at start and daily:

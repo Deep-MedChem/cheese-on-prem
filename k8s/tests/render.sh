@@ -35,6 +35,8 @@ render() { # name chart args...
   fi
 }
 
+no_api_key() { grep -v '^  apiKey: ' "$1"; } # a new key in every render: helm template sees no cluster
+
 expect_fail() { # name message chart args...
   local name="$1" message="$2" chart="$3"; shift 3
   if "$HELM" template cheese "$chart" -n cheese --kube-version "$KUBE_VERSION" "$@" >/dev/null 2>"$work/x.err"; then
@@ -122,7 +124,7 @@ else
   bad "connected agent keeps the data grant beside the licence file"
 fi
 render released-protected-connected-no-grant "$work/rel" "${minimal[@]}" "${connected[@]}" --set licensingAgent.protectedGrantFile=
-if [ "$(diff "$work/released-protected-connected-no-grant.yaml" "$r" | grep -c '^[<>]')" = 2 ] \
+if [ "$(diff <(no_api_key "$work/released-protected-connected-no-grant.yaml") <(no_api_key "$r") | grep -c '^[<>]')" = 2 ] \
    && ! grep -q 'DMCH_PROTECTED_GRANT' "$work/released-protected-connected-no-grant.yaml"; then
   pass "the data grant path adds only the agent variable"
 else
@@ -140,7 +142,7 @@ fi
 recipient_pem=$'-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAhSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=\n-----END PUBLIC KEY-----\n'
 render released-protected-connected-recipient "$work/rel" "${minimal[@]}" "${connected[@]}" \
   --set-string licensingAgent.recipientPublicKey="$recipient_pem"
-if [ "$(diff "$work/released-protected-connected-recipient.yaml" "$r" | grep -c '^[<>]')" = 2 ] \
+if [ "$(diff <(no_api_key "$work/released-protected-connected-recipient.yaml") <(no_api_key "$r") | grep -c '^[<>]')" = 2 ] \
    && grep -A1 'name: DMCH_RECIPIENT_PUBLIC_KEY$' "$work/released-protected-connected-recipient.yaml" \
       | grep -Fq 'value: "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEA'; then
   pass "the recipient public key adds only the agent variable"
@@ -183,6 +185,10 @@ for name in released-minimal released-defaults released-options released-cluster
   refs="$(grep -E '^\s+image: ' "$work/$name.yaml" | grep -E 'dmc-platform-backend|cheese-search-ui' | sort -u)"
   if [ -n "$refs" ] && ! grep -vqE '@sha256:[0-9a-f]{64}"?$' <<<"$refs"; then pass "digests $name"; else bad "digests $name: $refs"; fi
 done
+# The API and the UI read one API key from the Secret the chart makes.
+api_key="$(grep -cE '^  apiKey: "[A-Za-z0-9]{40}"$' "$work/released-minimal.yaml")"
+api_key_refs="$(grep -A4 -E 'name: (ONPREM|PLATFORM)_API_KEY$' "$work/released-minimal.yaml" | grep -c 'name: cheese-api-key')"
+if [ "$api_key" = 1 ] && [ "$api_key_refs" = 2 ]; then pass "API key"; else bad "API key: $api_key Secret, $api_key_refs references"; fi
 # Library order is the release's, not alphabetical.
 want='{\"vast-2026-h2\":\"/data/releases/vast-2026-h2/2026-h2.3/manifest.json\",\"mcule-aa-in-stock\":\"/data/releases/mcule-aa-in-stock/2026-08-01.2/manifest.json\",\"d2b-spacem1\":\"/data/releases/d2b-spacem1/2026-10-21.1/manifest.json\"}'
 if grep -qF "\"$want\"" "$work/released-minimal.yaml"; then pass "library order"; else bad "library order"; fi
@@ -234,6 +240,8 @@ expect_fail ui-ingress-hosts "needs platformUi.ingress.hosts" "$work/rel" -f "$h
   --set platform.licence.existingSecret=x
 expect_fail reserved-env "release contract" "$work/rel" "${minimal[@]}" \
   --set 'platform.extraEnv[0].name=MODEL_ROOT' --set 'platform.extraEnv[0].value=/x'
+expect_fail reserved-api-key "release contract" "$work/rel" "${minimal[@]}" \
+  --set 'platform.extraEnv[0].name=ONPREM_API_KEY' --set 'platform.extraEnv[0].value=x'
 expect_fail sync-no-bucket "releaseSync.bucket" "$work/rel" -f "$chart_src/values-minimal.yaml" --set data.existingClaim=x
 expect_fail sync-endpoint "releaseSync.endpointUrl" "$work/rel" "${minimal[@]}" --set 'releaseSync.endpointUrl=x;y'
 expect_fail hostpath-rwx "on a hostPath PV" "$work/dev" -f "$chart_src/values-quickstart.yaml" \

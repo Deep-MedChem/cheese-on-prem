@@ -49,6 +49,7 @@ The root filesystem is read-only.
 | Variable | From |
 |---|---|
 | `ENVIRONMENT=production`, `ONPREM_SEARCH_ONLY=true`, `CORS_ORIGINS=""` | fixed |
+| `ONPREM_API_KEY` (API), `PLATFORM_API_KEY` (UI) | Secret `cheese-api-key`, made by the chart at install and kept across upgrades |
 | `LOCAL_LIBRARY_MANIFESTS_JSON` | enabled `platform.libraries`, in release order |
 | `MODEL_ROOT=/data/models/<sha256>`, `MODEL_MANIFEST_SHA256` | release `models[]` (`platform.modelId`) |
 | `RELEASE_PUBLIC_KEY_B64` | `platform.releasePublicKeyB64`, checked against the release's data-signing key sha256 |

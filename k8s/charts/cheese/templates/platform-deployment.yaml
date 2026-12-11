@@ -31,7 +31,7 @@
 {{- fail "platform.licence.clusterBound needs networkPolicy.apiServer.egressTo: the kubernetes Service IP and the API server addresses, as ipBlocks (site-install identity prints them; kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes)" -}}
 {{- end -}}
 {{- end -}}
-{{- $reserved := list "ENVIRONMENT" "ONPREM_SEARCH_ONLY" "LOCAL_LIBRARY_MANIFESTS_JSON" "MODEL_ROOT" "MODEL_MANIFEST_SHA256" "RELEASE_PUBLIC_KEY_B64" "CORS_ORIGINS" "DMC_HOST_ID_FILE" "DMC_LICENSE_FILE" "DMC_LICENSE_V1_FILE" "DMC_LICENSE" "KUBERNETES_SERVICE_HOST" "KUBERNETES_SERVICE_PORT" -}}
+{{- $reserved := list "ENVIRONMENT" "ONPREM_SEARCH_ONLY" "ONPREM_API_KEY" "LOCAL_LIBRARY_MANIFESTS_JSON" "MODEL_ROOT" "MODEL_MANIFEST_SHA256" "RELEASE_PUBLIC_KEY_B64" "CORS_ORIGINS" "DMC_HOST_ID_FILE" "DMC_LICENSE_FILE" "DMC_LICENSE_V1_FILE" "DMC_LICENSE" "KUBERNETES_SERVICE_HOST" "KUBERNETES_SERVICE_PORT" -}}
 {{- range $p.extraEnv }}{{ if has .name $reserved }}{{ fail (printf "platform.extraEnv cannot set %s (part of the release contract)" .name) }}{{ end }}{{ end -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -167,6 +167,11 @@ spec:
               value: production
             - name: ONPREM_SEARCH_ONLY
               value: "true"
+            - name: ONPREM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: cheese-api-key
+                  key: apiKey
             - name: CORS_ORIGINS
               value: ""
             - name: LOCAL_LIBRARY_MANIFESTS_JSON
