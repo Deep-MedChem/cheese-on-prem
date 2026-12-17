@@ -159,6 +159,21 @@ echo Saving outputs to $NEW_OUTPUT_DIRECTORY
 mkdir -p $NEW_OUTPUT_DIRECTORY
 
 
+# The run reads the input file, the licence and the configuration, and writes the
+# output folder: mount exactly those at the /data<path> the engine expects (the
+# same layout as docker-compose.yml), not the whole host.
+INPUT_DIR="$(dirname "$INPUT_FILE")"
+CONFIG_DIR="${HOME}/.config/cheese"
+MOUNTS=(-v "${INPUT_DIR}:/data${INPUT_DIR}:ro" -v "${NEW_OUTPUT_DIRECTORY}:/data${NEW_OUTPUT_DIRECTORY}" -v "${CONFIG_DIR}:/data${CONFIG_DIR}:ro")
+LICENSE_FILE_PATH="${CHEESE_LICENSE_FILE:-$(sed -n 's/^CHEESE_LICENSE_FILE=//p' "$CONFIG_FILE" 2>/dev/null | tail -n 1)}"
+if [ -n "$LICENSE_FILE_PATH" ]; then
+  LICENSE_DIR="$(dirname "$LICENSE_FILE_PATH")"
+  case "$LICENSE_DIR/" in
+    "$CONFIG_DIR"/*) : ;;
+    *) [ -d "$LICENSE_DIR" ] && MOUNTS+=(-v "${LICENSE_DIR}:/data${LICENSE_DIR}:ro") ;;
+  esac
+fi
+
 echo "Running CHEESE inference with $index_type indexing ..."
 
 
@@ -168,7 +183,7 @@ if [ -n "$gpu_devices" ]; then
   if command -v nvidia-smi > /dev/null; then
   echo "GPU is available !"
 
-  docker run --privileged -u $UID -v /:/data -it \
+  docker run -u $UID "${MOUNTS[@]}" --cap-drop ALL --security-opt no-new-privileges:true -it \
         --env CUPY_CACHE_DIR=/tmp \
         --env NCCL_SHM_DISABLE=1 \
         --env CUDA_VISIBLE_DEVICES=$gpu_devices \
@@ -190,7 +205,7 @@ else
 
 echo "Running inference on CPU"
 
-docker run --privileged -u $UID -v /:/data -it \
+docker run -u $UID "${MOUNTS[@]}" --cap-drop ALL --security-opt no-new-privileges:true -it \
       --env CUPY_CACHE_DIR=/tmp \
       --env NCCL_SHM_DISABLE=1 \
       --env CUDA_VISIBLE_DEVICES=$gpu_devices \
