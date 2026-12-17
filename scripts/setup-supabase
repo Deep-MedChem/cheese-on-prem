@@ -18,7 +18,8 @@ mkdir -p "$SUPABASE_CONFIG_DIR"
 
 # ── 1. supabase.env: create from template on first run, then fill secrets ─────
 if [ ! -f "$SUPABASE_ENV_FILE" ]; then
-  cp "$TEMPLATE" "$SUPABASE_ENV_FILE"
+  # Owner-only from the first byte: the generated secrets are written into it below.
+  (umask 077 && cp "$TEMPLATE" "$SUPABASE_ENV_FILE")
   echo "Created $SUPABASE_ENV_FILE from template."
 
   # Default the browser-facing URL. With the nginx SSO perimeter (NGINX=true),
@@ -49,6 +50,8 @@ PY
   # the domain list can be fixed with an edit + re-run.
   open_in_editor "$SUPABASE_ENV_FILE" || echo "  (edit it manually, then re-run: cheese setup-supabase)"
 fi
+# Also on a re-run, and after an editor that rewrote the file.
+chmod 600 "$SUPABASE_ENV_FILE"
 
 # Fill any __GENERATED__ secret placeholders (kept stable across re-runs).
 fill_secret() {  # fill_secret KEY VALUE
@@ -149,6 +152,11 @@ anon="$(sb_env ANON_KEY)"; service="$(sb_env SERVICE_ROLE_KEY)"
 # CHEESE_IMAGE_TAG, already resolved and exported by _compose-env (sourced via
 # _supabase-common) — one derivation, no drift.
 ui_auth_tag="${CHEESE_IMAGE_TAG}-auth"
+
+# The environment file now holds the accounts keys: owner-only before they are
+# written. docker compose reads it as this user.
+[ -f "$CONF" ] || (umask 077 && : > "$CONF")
+chmod 600 "$CONF"
 
 python3 - "$CONF" \
   "ENABLE_AUTH=true" \

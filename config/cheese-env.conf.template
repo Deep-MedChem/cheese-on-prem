@@ -14,7 +14,7 @@ CHEESE_CUSTOMER=cheese-customer
 #
 # which checks the key against AWS before storing it, and writes it to
 # ~/.config/cheese/aws-credentials.conf with permissions only your user can read
-# (this file is world-readable, because docker compose reads it).
+# (this file can be read by other users of the host).
 #
 # Optional overrides — the defaults are correct for the DeepMedChem account:
 # CHEESE_AWS_REGION=us-east-1

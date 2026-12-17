@@ -64,6 +64,17 @@ class ConfigPermissionsTest(unittest.TestCase):
         self.assertEqual(mode(key), 0o600)
         self.assertEqual(mode(self.config), 0o755)
 
+    def test_the_accounts_files_are_owner_only(self):
+        supabase = self.write("supabase.env", 0o644)
+        env = self.write("cheese-env-file.conf", 0o644)
+        env.write_text("CHEESE_CUSTOMER=acme\nSUPABASE_SERVICE_ROLE_KEY=dummy\n")
+        self.set_permissions()
+        self.assertEqual(mode(supabase), 0o600)
+        self.assertEqual(mode(env), 0o644)  # no accounts keys in it yet
+        env.write_text("CHEESE_CUSTOMER=acme\nSUPABASE_SERVICE_ROLE_KEY=generated-value\n")
+        self.set_permissions()
+        self.assertEqual(mode(env), 0o600)
+
     def test_a_key_at_a_custom_path_is_closed_too(self):
         for how in ("environment", "config file"):
             with self.subTest(recorded_in=how):
