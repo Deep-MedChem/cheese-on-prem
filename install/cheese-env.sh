@@ -27,7 +27,8 @@ export_env_vars ${HOME}/.config/cheese/cheese-env-file.conf
 
 # ── AWS credentials ──────────────────────────────────────────────────────────
 # The access key lives in its own file, not in cheese-env-file.conf: that file is
-# made world-readable for docker compose, and a long-lived secret should not be.
+# readable by other users of the host until `cheese setup-supabase` closes it,
+# and a long-lived secret should not be.
 # `cheese aws-auth` writes the dedicated file 0600 and records a non-default
 # location in CHEESE_AWS_CREDENTIALS_FILE (set above if it was moved). Loaded
 # after the main file so it wins over any legacy key pasted into the template.

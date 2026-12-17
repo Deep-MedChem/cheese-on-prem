@@ -10,6 +10,8 @@
 # group or others, and the AWS key is readable by its owner only. The key is
 # closed at the default path and at the one `cheese aws-auth --file` recorded as
 # CHEESE_AWS_CREDENTIALS_FILE, so a key an earlier update opened up is repaired.
+# The accounts files (supabase.env, and the environment file once it holds the
+# accounts keys) are owner-only as well.
 set_config_permissions() {
   local dir="$1" key
   [ -d "$dir" ] || return 0
@@ -19,9 +21,16 @@ set_config_permissions() {
   if [ -z "$key" ] && [ -f "$dir/cheese-env-file.conf" ]; then
     key=$(sed -n 's/^CHEESE_AWS_CREDENTIALS_FILE=//p' "$dir/cheese-env-file.conf" | tail -n 1)
   fi
-  for key in "$dir/aws-credentials.conf" "$key"; do
+  for key in "$dir/aws-credentials.conf" "$key" "$dir/supabase.env"; do
     [ -n "$key" ] && [ -f "$key" ] && chmod 600 "$key"
   done
+  # Once `cheese setup-supabase` has written the accounts keys into the
+  # environment file, that file is owner-only too. docker compose reads it as
+  # this user, so nothing else needs access.
+  if grep -qE '^SUPABASE_SERVICE_ROLE_KEY=.' "$dir/cheese-env-file.conf" 2>/dev/null \
+     && ! grep -qxF 'SUPABASE_SERVICE_ROLE_KEY=dummy' "$dir/cheese-env-file.conf"; then
+    chmod 600 "$dir/cheese-env-file.conf"
+  fi
   return 0
 }
 
